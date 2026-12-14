@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+*.egg-info
+
+# Virtuelt miljø (lages av uv sync)
+.venv/
+
+# Testcache
+.pytest_cache/
+
+# Databasefiler (kortene ligger i ~/Library/Application Support/flashkort/, men i tilfelle FLASHKORT_DB peker hit)
+*.db
+
+# macOS
+.DS_Store
