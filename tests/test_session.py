@@ -10,21 +10,46 @@ def make_cards(n: int) -> list[Card]:
     return [Card(id=i, deck_id=1, front=f"spørsmål {i}", back=f"svar {i}") for i in range(n)]
 
 
-def test_goes_through_every_card_once():
+def test_knowing_every_card_goes_through_each_once():
     cards = make_cards(5)
     session = StudySession(cards, rng=random.Random(1))
     seen = []
     while not session.done:
         seen.append(session.current)
-        session.next()
+        session.answer(knew=True)
     assert sorted(seen, key=lambda c: c.id) == cards
+    assert (session.known, session.first_try_count, session.missed_count) == (5, 5, 0)
 
 
-def test_position_and_total():
-    session = StudySession(make_cards(3))
-    assert (session.position, session.total) == (1, 3)
-    session.next()
-    assert (session.position, session.total) == (2, 3)
+def test_missed_card_comes_back_after_the_others():
+    session = StudySession(make_cards(3), rng=random.Random(1))
+    first = session.current
+    session.answer(knew=False)
+    order = []
+    while not session.done:
+        order.append(session.current)
+        session.answer(knew=True)
+    assert len(order) == 3
+    assert order[-1] == first  # bommet kort kommer sist
+
+
+def test_card_can_be_missed_several_times_but_counts_once():
+    session = StudySession(make_cards(1))
+    session.answer(knew=False)
+    assert session.current_was_missed
+    session.answer(knew=False)
+    session.answer(knew=True)
+    assert session.done
+    assert (session.known, session.missed_count, session.first_try_count) == (1, 1, 0)
+
+
+def test_current_was_missed_only_for_repeated_cards():
+    session = StudySession(make_cards(2), rng=random.Random(1))
+    assert not session.current_was_missed
+    session.answer(knew=False)
+    assert not session.current_was_missed  # nytt kort
+    session.answer(knew=True)
+    assert session.current_was_missed  # det bommede kortet er tilbake
 
 
 def test_shuffles_without_changing_the_callers_list():
@@ -34,7 +59,7 @@ def test_shuffles_without_changing_the_callers_list():
     order = []
     while not session.done:
         order.append(session.current)
-        session.next()
+        session.answer(knew=True)
     assert cards == original  # listen vi sendte inn er urørt
     assert order != original  # 20 kort i samme rekkefølge etter stokking er (nesten) umulig
 
@@ -42,12 +67,8 @@ def test_shuffles_without_changing_the_callers_list():
 def test_empty_session_is_done_and_has_no_current_card():
     session = StudySession([])
     assert session.done
+    assert not session.current_was_missed
     with pytest.raises(IndexError):
         session.current
-
-
-def test_next_after_the_end_does_nothing():
-    session = StudySession(make_cards(1))
-    session.next()
-    session.next()
-    assert session.done
+    with pytest.raises(IndexError):
+        session.answer(knew=True)

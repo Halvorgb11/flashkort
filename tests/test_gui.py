@@ -69,20 +69,38 @@ def test_study_round_with_keyboard(window):
     window.study_selected_deck()
     view = window.study_view
     assert window.pages.currentWidget() is view
-    assert view.progress_label.text() == "Kort 1 av 2"
-    assert view.front_label.text() in ("hund", "katt")
+    assert view.progress_label.text() == "Kunne: 0 av 2"
     assert view.back_label.text() == ""  # svaret er skjult
+    assert view.show_answer_button.isVisible() and not view.knew_button.isVisible()
 
+    QTest.keyClick(view, Qt.Key.Key_Right)  # → før svaret vises skal ikke gjøre noe
+    assert view.progress_label.text() == "Kunne: 0 av 2"
+
+    missed = view.front_label.text()
     QTest.keyClick(view, Qt.Key.Key_Space)  # vis svar
     answers = {"hund": "perro", "katt": "gato"}
-    assert view.back_label.text() == answers[view.front_label.text()]
+    assert view.back_label.text() == answers[missed]
+    assert view.knew_button.isVisible() and not view.show_answer_button.isVisible()
 
-    QTest.keyClick(view, Qt.Key.Key_Space)  # neste kort
-    assert view.progress_label.text() == "Kort 2 av 2"
-    QTest.keyClick(view, Qt.Key.Key_Space)  # vis svar
-    QTest.keyClick(view, Qt.Key.Key_Space)  # ferdig
-    assert "Ferdig" in view.front_label.text()
-    assert view.action_button.text() == "Øv igjen"
+    QTest.keyClick(view, Qt.Key.Key_Left)  # kunne ikke → kortet kommer igjen
+    assert view.progress_label.text() == "Kunne: 0 av 2"
+    assert view.front_label.text() != missed
+    assert not view.repeat_label.isVisible()
+
+    QTest.keyClick(view, Qt.Key.Key_Space)
+    QTest.keyClick(view, Qt.Key.Key_Right)  # kunne
+    assert view.progress_label.text() == "Kunne: 1 av 2"
+    assert view.front_label.text() == missed  # det bommede kortet er tilbake
+    assert view.repeat_label.isVisible()
+
+    QTest.keyClick(view, Qt.Key.Key_Space)
+    QTest.keyClick(view, Qt.Key.Key_Right)
+    assert view.front_label.text() == "Ferdig!"
+    assert view.back_label.text() == "Du kunne 1 av 2 kort på første forsøk."
+    assert view.again_button.isVisible()
+
+    QTest.keyClick(view, Qt.Key.Key_Space)  # øv igjen
+    assert view.progress_label.text() == "Kunne: 0 av 2"
 
     QTest.keyClick(view, Qt.Key.Key_Escape)  # tilbake til listen
     assert window.pages.currentIndex() == 0

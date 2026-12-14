@@ -1,7 +1,13 @@
-"""Øvingsvisningen: viser forsiden, så svaret, så neste kort.
+"""Øvingsvisningen: viser forsiden, så svaret, og så sier du om du kunne det.
 
-Tastatur: Mellomrom = vis svar / neste kort, Esc = tilbake til kortstokkene.
-Selve rekkefølgen og hvor langt du har kommet styres av `StudySession`.
+Visningen er alltid i én av tre tilstander:
+- spørsmål: bare forsiden vises, knapp «Vis svar»
+- svar: begge sider vises, knappene «Kunne ikke» og «Kunne»
+- ferdig: oppsummering, knapp «Øv igjen»
+
+Tastatur: Mellomrom = vis svar (og «Øv igjen» til slutt), ← = kunne ikke,
+→ = kunne, Esc = tilbake til kortstokkene.
+Køen av kort og tellingen styres av `StudySession`.
 """
 
 from PySide6.QtCore import Qt, Signal
@@ -10,6 +16,10 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLay
 
 from flashkort.session import StudySession
 from flashkort.storage import Card
+
+QUESTION_HINT = "Mellomrom: vis svar   ·   Esc: tilbake"
+ANSWER_HINT = "←: kunne ikke   ·   →: kunne   ·   Esc: tilbake"
+FINISHED_HINT = "Mellomrom: øv igjen   ·   Esc: tilbake"
 
 
 class StudyView(QWidget):
@@ -26,6 +36,13 @@ class StudyView(QWidget):
         self.deck_label.setStyleSheet("font-weight: bold;")
         self.progress_label = QLabel()
 
+        self.repeat_label = QLabel("Dette kortet bommet du på tidligere i runden")
+        self.repeat_label.setStyleSheet("color: gray;")
+        self.repeat_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # Behold plassen når merknaden er skjult, så kortteksten ikke hopper opp og ned.
+        policy = self.repeat_label.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.repeat_label.setSizePolicy(policy)
         self.front_label = self._card_label(font_size=24)
         self.back_label = self._card_label(font_size=20)
         line = QFrame()
@@ -33,18 +50,28 @@ class StudyView(QWidget):
 
         back_button = QPushButton("Tilbake til kortstokker")
         back_button.clicked.connect(self.finished)
-        self.action_button = QPushButton()
-        self.action_button.clicked.connect(self.on_action)
+        self.show_answer_button = QPushButton("Vis svar")
+        self.show_answer_button.clicked.connect(self.show_answer)
+        self.missed_button = QPushButton("✗  Kunne ikke")
+        self.missed_button.clicked.connect(lambda: self.answer(knew=False))
+        self.knew_button = QPushButton("✓  Kunne")
+        self.knew_button.clicked.connect(lambda: self.answer(knew=True))
+        self.again_button = QPushButton("Øv igjen")
+        self.again_button.clicked.connect(self.restart)
         # Knappene skal ikke kunne få fokus. Ellers ville Mellomrom «trykke» på
-        # knappen som har fokus (f.eks. Tilbake) i stedet for å gå til neste kort.
-        for button in (back_button, self.action_button):
+        # knappen som har fokus (f.eks. Tilbake) i stedet for snarveien under.
+        for button in (back_button, self.show_answer_button, self.missed_button,
+                       self.knew_button, self.again_button):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
-        QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.on_action)
+        # Snarveiene sjekker selv om de passer i tilstanden vi er i.
+        QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.on_space)
+        QShortcut(QKeySequence(Qt.Key.Key_Left), self, self.on_left)
+        QShortcut(QKeySequence(Qt.Key.Key_Right), self, self.on_right)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.finished.emit)
 
-        hint = QLabel("Mellomrom: vis svar / neste   ·   Esc: tilbake")
-        hint.setStyleSheet("color: gray;")
+        self.hint_label = QLabel()
+        self.hint_label.setStyleSheet("color: gray;")
 
         top = QHBoxLayout()
         top.addWidget(self.deck_label)
@@ -54,12 +81,14 @@ class StudyView(QWidget):
         bottom = QHBoxLayout()
         bottom.addWidget(back_button)
         bottom.addStretch()
-        bottom.addWidget(hint)
+        bottom.addWidget(self.hint_label)
         bottom.addStretch()
-        bottom.addWidget(self.action_button)
+        for button in (self.show_answer_button, self.missed_button, self.knew_button, self.again_button):
+            bottom.addWidget(button)
 
         layout = QVBoxLayout(self)
         layout.addLayout(top)
+        layout.addWidget(self.repeat_label)
         layout.addWidget(self.front_label, stretch=1)
         layout.addWidget(line)
         layout.addWidget(self.back_label, stretch=1)
@@ -74,6 +103,13 @@ class StudyView(QWidget):
         label.setStyleSheet(f"font-size: {font_size}pt;")
         return label
 
+    def _show_buttons(self, *visible: QPushButton) -> None:
+        """Vis bare knappene som hører til tilstanden vi er i."""
+        for button in (self.show_answer_button, self.missed_button, self.knew_button, self.again_button):
+            button.setVisible(button in visible)
+
+    # --- Tilstander ---
+
     def start(self, deck_name: str, cards: list[Card]) -> None:
         """Start en ny runde med kortene i tilfeldig rekkefølge."""
         self.deck_name = deck_name
@@ -82,33 +118,55 @@ class StudyView(QWidget):
         self.session = StudySession(cards)
         self.show_question()
 
+    def restart(self) -> None:
+        """«Øv igjen»: ny runde med samme kort, stokket på nytt."""
+        self.start(self.deck_name, self.cards)
+
     def show_question(self) -> None:
         if self.session.done:
             self.show_finished()
             return
         self.showing_answer = False
-        self.progress_label.setText(f"Kort {self.session.position} av {self.session.total}")
+        self.progress_label.setText(f"Kunne: {self.session.known} av {self.session.total}")
+        self.repeat_label.setVisible(self.session.current_was_missed)
         self.front_label.setText(self.session.current.front)
         self.back_label.setText("")
-        self.action_button.setText("Vis svar")
+        self.hint_label.setText(QUESTION_HINT)
+        self._show_buttons(self.show_answer_button)
 
     def show_answer(self) -> None:
         self.showing_answer = True
         self.back_label.setText(self.session.current.back)
-        self.action_button.setText("Neste")
+        self.hint_label.setText(ANSWER_HINT)
+        self._show_buttons(self.missed_button, self.knew_button)
+
+    def answer(self, knew: bool) -> None:
+        self.session.answer(knew)
+        self.show_question()
 
     def show_finished(self) -> None:
+        self.showing_answer = False
         self.progress_label.setText("")
-        self.front_label.setText(f"Ferdig! Du har gått gjennom alle {self.session.total} kortene.")
-        self.back_label.setText("")
-        self.action_button.setText("Øv igjen")
+        self.repeat_label.setVisible(False)
+        self.front_label.setText("Ferdig!")
+        self.back_label.setText(
+            f"Du kunne {self.session.first_try_count} av {self.session.total} kort på første forsøk."
+        )
+        self.hint_label.setText(FINISHED_HINT)
+        self._show_buttons(self.again_button)
 
-    def on_action(self) -> None:
-        """Hovedknappen (og Mellomrom) gjør ulike ting avhengig av hvor i runden vi er."""
+    # --- Tastatur ---
+
+    def on_space(self) -> None:
         if self.session.done:
-            self.start(self.deck_name, self.cards)  # «Øv igjen»: ny runde, ny stokking
+            self.restart()
         elif not self.showing_answer:
             self.show_answer()
-        else:
-            self.session.next()
-            self.show_question()
+
+    def on_left(self) -> None:
+        if self.showing_answer:
+            self.answer(knew=False)
+
+    def on_right(self) -> None:
+        if self.showing_answer:
+            self.answer(knew=True)
