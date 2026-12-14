@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from flashkort.add_card_dialog import AddCardDialog
+from flashkort.deck_editor_dialog import DeckEditorDialog
 from flashkort.storage import Deck, Storage
 from flashkort.study_view import StudyView
 
@@ -41,12 +42,16 @@ class MainWindow(QMainWindow):
         new_deck_button.clicked.connect(self.new_deck)
         self.add_card_button = QPushButton("Legg til kort")
         self.add_card_button.clicked.connect(self.add_cards)
+        self.edit_button = QPushButton("Rediger")
+        self.edit_button.setToolTip("Endre navn, endre eller slette kort, eller slette kortstokken")
+        self.edit_button.clicked.connect(self.edit_deck)
         self.study_button = QPushButton("Øv")
         self.study_button.clicked.connect(self.study_selected_deck)
 
         buttons = QHBoxLayout()
         buttons.addWidget(new_deck_button)
         buttons.addWidget(self.add_card_button)
+        buttons.addWidget(self.edit_button)
         buttons.addStretch()  # skyver «Øv» helt til høyre
         buttons.addWidget(self.study_button)
 
@@ -96,6 +101,7 @@ class MainWindow(QMainWindow):
     def _update_buttons(self) -> None:
         has_selection = self.selected_deck() is not None
         self.add_card_button.setEnabled(has_selection)
+        self.edit_button.setEnabled(has_selection)
         self.study_button.setEnabled(has_selection)
 
     # --- Handlinger ---
@@ -119,6 +125,15 @@ class MainWindow(QMainWindow):
         dialog = AddCardDialog(self.storage, self.storage.decks(), deck.id, parent=self)
         dialog.exec()  # venter til dialogen lukkes
         self.refresh_decks(select_id=dialog.current_deck_id())  # oppdaterer antall kort
+
+    def edit_deck(self) -> None:
+        deck = self.selected_deck()
+        if deck is None:
+            return
+        dialog = DeckEditorDialog(self.storage, deck, parent=self)
+        dialog.exec()
+        # Er stokken slettet, velger refresh_decks den første i listen i stedet.
+        self.refresh_decks(select_id=None if dialog.deck_deleted else deck.id)
 
     def study_selected_deck(self) -> None:
         deck = self.selected_deck()

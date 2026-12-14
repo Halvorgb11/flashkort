@@ -98,6 +98,25 @@ class Storage:
         )
         return [Deck(id=row[0], name=row[1], card_count=row[2]) for row in rows]
 
+    def rename_deck(self, deck_id: int, name: str) -> None:
+        name = name.strip()
+        if not name:
+            raise ValueError("Kortstokken må ha et navn.")
+        try:
+            with self._db:
+                cursor = self._db.execute("UPDATE decks SET name = ? WHERE id = ?", (name, deck_id))
+        except sqlite3.IntegrityError:
+            raise DeckNameTaken(f"Det finnes allerede en kortstokk som heter «{name}».") from None
+        if cursor.rowcount == 0:  # ingen rad ble endret: id-en finnes ikke
+            raise ValueError(f"Fant ingen kortstokk med id {deck_id}.")
+
+    def delete_deck(self, deck_id: int) -> None:
+        """Sletter kortstokken og alle kortene i den (ON DELETE CASCADE)."""
+        with self._db:
+            cursor = self._db.execute("DELETE FROM decks WHERE id = ?", (deck_id,))
+        if cursor.rowcount == 0:
+            raise ValueError(f"Fant ingen kortstokk med id {deck_id}.")
+
     # --- Kort ---
 
     def add_card(self, deck_id: int, front: str, back: str) -> Card:
@@ -113,6 +132,27 @@ class Storage:
         except sqlite3.IntegrityError:  # brudd på REFERENCES: kortstokken finnes ikke
             raise ValueError(f"Fant ingen kortstokk med id {deck_id}.") from None
         return Card(id=cursor.lastrowid, deck_id=deck_id, front=front, back=back)
+
+    def update_card(self, card_id: int, front: str, back: str) -> Card:
+        """Endrer teksten på et kort og gir tilbake det oppdaterte kortet."""
+        front, back = front.strip(), back.strip()
+        if not front or not back:
+            raise ValueError("Kortet må ha tekst både på forsiden og baksiden.")
+        with self._db:
+            # RETURNING gir oss raden slik den ble lagret. fetchall() kjører spørringen helt ferdig før commit.
+            rows = self._db.execute(
+                "UPDATE cards SET front = ?, back = ? WHERE id = ? RETURNING id, deck_id, front, back",
+                (front, back, card_id),
+            ).fetchall()
+        if not rows:
+            raise ValueError(f"Fant ikke kort med id {card_id}.")
+        return Card(*rows[0])
+
+    def delete_card(self, card_id: int) -> None:
+        with self._db:
+            cursor = self._db.execute("DELETE FROM cards WHERE id = ?", (card_id,))
+        if cursor.rowcount == 0:
+            raise ValueError(f"Fant ikke kort med id {card_id}.")
 
     def cards(self, deck_id: int) -> list[Card]:
         """Alle kort i en kortstokk, i den rekkefølgen de ble lagt til."""
