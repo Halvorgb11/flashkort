@@ -9,6 +9,8 @@ Oppsett, ovenfra og ned:
 Bytter du kort eller lukker dialogen med ulagrede endringer, spør dialogen om de skal lagres.
 """
 
+from dataclasses import replace
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
@@ -220,7 +222,7 @@ class DeckEditorDialog(QDialog):
             QMessageBox.warning(self, "Kunne ikke endre navnet", str(error))
             self.name_edit.setText(self.deck.name)
             return
-        self.deck = Deck(id=self.deck.id, name=name, card_count=self.deck.card_count)
+        self.deck = replace(self.deck, name=name)  # kopi med nytt navn, resten likt
         self.name_edit.setText(name)  # uten mellomrom rundt
         self._update_title()
 

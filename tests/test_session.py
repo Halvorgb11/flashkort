@@ -72,3 +72,14 @@ def test_empty_session_is_done_and_has_no_current_card():
         session.current
     with pytest.raises(IndexError):
         session.answer(knew=True)
+
+
+def test_missed_cards():
+    cards = make_cards(4)
+    session = StudySession(cards, rng=random.Random(1))
+    missed = set()
+    for knew in [False, True, False, True]:  # bom på første og tredje kort
+        if not knew:
+            missed.add(session.current.id)
+        session.answer(knew)
+    assert {c.id for c in session.missed_cards()} == missed

@@ -257,3 +257,62 @@ def test_delete_deck_from_main_window(window, spansk, answer_dialogs, monkeypatc
     assert answer_dialogs.asked == ["Slett kortstokk"]
     assert deck_rows(window) == ["Tysk   (0 kort)"]
     assert window.selected_deck().name == "Tysk"
+
+
+# --- «Kunne ikke» ---
+
+
+def answer_all(view, knew_by_front: dict[str, bool]) -> None:
+    """Svar på kortene som vises til runden er ferdig. Kort som ikke står i
+    `knew_by_front`, og kort som kommer igjen, besvares med «Kunne»."""
+    while not view.session.done:
+        front = view.front_label.text()
+        knew = True if view.session.current_was_missed else knew_by_front.get(front, True)
+        QTest.keyClick(view, Qt.Key.Key_Space)
+        QTest.keyClick(view, Qt.Key.Key_Right if knew else Qt.Key.Key_Left)
+
+
+def test_missed_cards_are_marked_and_can_be_studied_alone(window, spansk):
+    assert not window.study_missed_button.isEnabled()  # ingen merket ennå
+
+    window.study_selected_deck()
+    answer_all(window.study_view, {"hund": False, "fugl": False})
+    QTest.keyClick(window.study_view, Qt.Key.Key_Escape)
+
+    assert deck_rows(window) == ["Spansk   (3 kort, 2 kunne ikke)"]
+    assert window.study_missed_button.isEnabled()
+    assert window.study_missed_button.text() == "Øv på kunne ikke (2)"
+
+    window.study_missed_button.click()
+    view = window.study_view
+    assert view.deck_label.text() == "Spansk  ·  bare kunne ikke"
+    assert view.session.total == 2
+    answer_all(view, {"hund": True, "fugl": False})  # kan hund nå, men ikke fugl
+    QTest.keyClick(view, Qt.Key.Key_Escape)
+    assert deck_rows(window) == ["Spansk   (3 kort, 1 kunne ikke)"]
+
+
+def test_practice_missed_after_round(window, spansk):
+    window.study_selected_deck()
+    view = window.study_view
+    answer_all(view, {"katt": False})
+    assert view.practice_missed_button.isVisible()
+    assert view.practice_missed_button.text() == "Øv på de du bommet på (1)"
+
+    QTest.keyClick(view, Qt.Key.Key_B)
+    assert view.deck_label.text() == "Spansk  ·  de du bommet på"
+    assert view.session.total == 1
+    assert view.front_label.text() == "katt"
+
+    answer_all(view, {})  # kunne alt
+    assert not view.practice_missed_button.isVisible()  # ingen bom denne gangen
+    QTest.keyClick(view, Qt.Key.Key_B)  # gjør ingenting
+    assert view.front_label.text() == "Ferdig!"
+
+
+def test_double_click_studies_the_whole_deck(window, spansk):
+    window.storage.record_answer(window.storage.cards(spansk.id)[0].id, knew=False, first_in_round=True)
+    window.refresh_decks()
+    window.deck_list.itemActivated.emit(window.deck_list.currentItem())  # som dobbeltklikk/Enter
+    assert window.study_view.session.total == 3  # alle kortene, ikke bare de merkede
+    assert window.study_view.deck_label.text() == "Spansk"

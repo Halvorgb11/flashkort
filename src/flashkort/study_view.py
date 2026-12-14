@@ -3,11 +3,12 @@
 Visningen er alltid i én av tre tilstander:
 - spørsmål: bare forsiden vises, knapp «Vis svar»
 - svar: begge sider vises, knappene «Kunne ikke» og «Kunne»
-- ferdig: oppsummering, knapp «Øv igjen»
+- ferdig: oppsummering, knappene «Øv på de du bommet på» og «Øv igjen»
 
 Tastatur: Mellomrom = vis svar (og «Øv igjen» til slutt), ← = kunne ikke,
-→ = kunne, Esc = tilbake til kortstokkene.
-Køen av kort og tellingen styres av `StudySession`.
+→ = kunne, B = øv på de du bommet på (til slutt), Esc = tilbake til kortstokkene.
+Køen av kort og tellingen styres av `StudySession`. Hvert svar lagres med
+`Storage.record_answer`, som også setter og fjerner «kunne ikke»-merket.
 """
 
 from PySide6.QtCore import Qt, Signal
@@ -15,19 +16,22 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from flashkort.session import StudySession
-from flashkort.storage import Card
+from flashkort.storage import Card, Storage
 
 QUESTION_HINT = "Mellomrom: vis svar   ·   Esc: tilbake"
 ANSWER_HINT = "←: kunne ikke   ·   →: kunne   ·   Esc: tilbake"
 FINISHED_HINT = "Mellomrom: øv igjen   ·   Esc: tilbake"
+FINISHED_WITH_MISSED_HINT = "Mellomrom: øv igjen   ·   B: øv på de du bommet på   ·   Esc: tilbake"
 
 
 class StudyView(QWidget):
     finished = Signal()  # sendes når brukeren vil tilbake til kortstokklisten
 
-    def __init__(self):
+    def __init__(self, storage: Storage):
         super().__init__()
+        self.storage = storage
         self.deck_name = ""
+        self.subtitle = ""
         self.cards: list[Card] = []
         self.session = StudySession([])
         self.showing_answer = False
@@ -56,18 +60,22 @@ class StudyView(QWidget):
         self.missed_button.clicked.connect(lambda: self.answer(knew=False))
         self.knew_button = QPushButton("✓  Kunne")
         self.knew_button.clicked.connect(lambda: self.answer(knew=True))
+        self.practice_missed_button = QPushButton()  # teksten settes i show_finished
+        self.practice_missed_button.clicked.connect(self.practice_missed)
         self.again_button = QPushButton("Øv igjen")
         self.again_button.clicked.connect(self.restart)
+        self.state_buttons = [self.show_answer_button, self.missed_button, self.knew_button,
+                              self.practice_missed_button, self.again_button]
         # Knappene skal ikke kunne få fokus. Ellers ville Mellomrom «trykke» på
         # knappen som har fokus (f.eks. Tilbake) i stedet for snarveien under.
-        for button in (back_button, self.show_answer_button, self.missed_button,
-                       self.knew_button, self.again_button):
+        for button in [back_button, *self.state_buttons]:
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         # Snarveiene sjekker selv om de passer i tilstanden vi er i.
         QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.on_space)
         QShortcut(QKeySequence(Qt.Key.Key_Left), self, self.on_left)
         QShortcut(QKeySequence(Qt.Key.Key_Right), self, self.on_right)
+        QShortcut(QKeySequence(Qt.Key.Key_B), self, self.on_b)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.finished.emit)
 
         self.hint_label = QLabel()
@@ -81,10 +89,11 @@ class StudyView(QWidget):
         bottom = QHBoxLayout()
         bottom.addWidget(back_button)
         bottom.addStretch()
-        bottom.addWidget(self.hint_label)
-        bottom.addStretch()
-        for button in (self.show_answer_button, self.missed_button, self.knew_button, self.again_button):
+        for button in self.state_buttons:
             bottom.addWidget(button)
+
+        # Hjelpeteksten får egen linje nederst, ellers blir knappelinjen bredere enn vinduet.
+        self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         layout = QVBoxLayout(self)
         layout.addLayout(top)
@@ -93,6 +102,7 @@ class StudyView(QWidget):
         layout.addWidget(line)
         layout.addWidget(self.back_label, stretch=1)
         layout.addLayout(bottom)
+        layout.addWidget(self.hint_label)
 
     @staticmethod
     def _card_label(font_size: int) -> QLabel:
@@ -105,22 +115,30 @@ class StudyView(QWidget):
 
     def _show_buttons(self, *visible: QPushButton) -> None:
         """Vis bare knappene som hører til tilstanden vi er i."""
-        for button in (self.show_answer_button, self.missed_button, self.knew_button, self.again_button):
+        for button in self.state_buttons:
             button.setVisible(button in visible)
 
     # --- Tilstander ---
 
-    def start(self, deck_name: str, cards: list[Card]) -> None:
-        """Start en ny runde med kortene i tilfeldig rekkefølge."""
+    def start(self, deck_name: str, cards: list[Card], subtitle: str = "") -> None:
+        """Start en ny runde med kortene i tilfeldig rekkefølge.
+        `subtitle` vises etter navnet, f.eks. «bare kunne ikke»."""
         self.deck_name = deck_name
+        self.subtitle = subtitle
         self.cards = cards
-        self.deck_label.setText(deck_name)
+        self.deck_label.setText(f"{deck_name}  ·  {subtitle}" if subtitle else deck_name)
         self.session = StudySession(cards)
         self.show_question()
 
     def restart(self) -> None:
-        """«Øv igjen»: ny runde med samme kort, stokket på nytt."""
-        self.start(self.deck_name, self.cards)
+        """«Øv igjen»: ny runde med de samme kortene, stokket på nytt."""
+        self.start(self.deck_name, self.cards, self.subtitle)
+
+    def practice_missed(self) -> None:
+        """Ny runde med bare kortene du bommet på i runden som nettopp ble ferdig."""
+        missed = self.session.missed_cards()
+        if missed:
+            self.start(self.deck_name, missed, "de du bommet på")
 
     def show_question(self) -> None:
         if self.session.done:
@@ -141,6 +159,9 @@ class StudyView(QWidget):
         self._show_buttons(self.missed_button, self.knew_button)
 
     def answer(self, knew: bool) -> None:
+        card = self.session.current
+        # Første svar i runden = kortet er ikke bommet på før i denne runden.
+        self.storage.record_answer(card.id, knew, first_in_round=not self.session.current_was_missed)
         self.session.answer(knew)
         self.show_question()
 
@@ -152,8 +173,14 @@ class StudyView(QWidget):
         self.back_label.setText(
             f"Du kunne {self.session.first_try_count} av {self.session.total} kort på første forsøk."
         )
-        self.hint_label.setText(FINISHED_HINT)
-        self._show_buttons(self.again_button)
+        missed = self.session.missed_count
+        if missed:
+            self.practice_missed_button.setText(f"Øv på de du bommet på ({missed})")
+            self.hint_label.setText(FINISHED_WITH_MISSED_HINT)
+            self._show_buttons(self.practice_missed_button, self.again_button)
+        else:
+            self.hint_label.setText(FINISHED_HINT)
+            self._show_buttons(self.again_button)
 
     # --- Tastatur ---
 
@@ -170,3 +197,7 @@ class StudyView(QWidget):
     def on_right(self) -> None:
         if self.showing_answer:
             self.answer(knew=True)
+
+    def on_b(self) -> None:
+        if self.session.done:
+            self.practice_missed()

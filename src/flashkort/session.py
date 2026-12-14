@@ -20,6 +20,7 @@ class StudySession:
         """`rng` kan settes i tester for å få samme stokking hver gang."""
         shuffled = list(cards)  # kopi, så vi ikke stokker om listen vi fikk
         (rng or random).shuffle(shuffled)
+        self._cards = shuffled  # alle kortene i runden
         self._queue = deque(shuffled)  # kø: vi tar fra starten og legger bakerst
         self.total = len(shuffled)
         self.known = 0  # kort du har svart «Kunne» på (hvert kort telles én gang)
@@ -44,6 +45,10 @@ class StudySession:
     def missed_count(self) -> int:
         """Antall forskjellige kort du har bommet på minst én gang."""
         return len(self._missed_ids)
+
+    def missed_cards(self) -> list[Card]:
+        """Kortene du har bommet på minst én gang i runden."""
+        return [card for card in self._cards if card.id in self._missed_ids]
 
     @property
     def first_try_count(self) -> int:

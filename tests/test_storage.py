@@ -1,6 +1,8 @@
+import sqlite3
+
 import pytest
 
-from flashkort.storage import Card, DeckNameTaken, Storage
+from flashkort.storage import MIGRATIONS, SCHEMA_VERSION, Card, DeckNameTaken, Storage
 
 
 @pytest.fixture
@@ -153,3 +155,92 @@ def test_delete_card(storage):
     katt = storage.add_card(deck.id, "katt", "gato")
     storage.delete_card(hund.id)
     assert storage.cards(deck.id) == [katt]
+
+
+# --- Oppgradering av databasen ---
+
+
+def test_new_database_gets_newest_schema(storage):
+    assert storage._db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_old_database_is_upgraded_and_keeps_cards(tmp_path):
+    path = tmp_path / "gammel.db"
+    # Lag en database slik versjon 1 av appen gjorde det.
+    db = sqlite3.connect(path)
+    db.executescript(MIGRATIONS[0] + "PRAGMA user_version = 1;")
+    db.execute("INSERT INTO decks (name) VALUES ('Spansk')")
+    db.execute("INSERT INTO cards (deck_id, front, back) VALUES (1, 'hund', 'perro')")
+    db.commit()
+    db.close()
+
+    storage = Storage(path)
+    assert storage._db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert storage.cards(1) == [Card(id=1, deck_id=1, front="hund", back="perro", missed=False)]
+    storage.record_answer(1, knew=False, first_in_round=True)  # de nye tabellene virker
+    assert storage.decks()[0].missed_count == 1
+    storage.close()
+
+
+def test_failed_migration_changes_nothing(tmp_path, monkeypatch):
+    path = tmp_path / "flashkort.db"
+    Storage(path).close()
+    # En ødelagt migrering nummer SCHEMA_VERSION + 1: første setning går bra, andre feiler.
+    broken = MIGRATIONS + ["CREATE TABLE ny_tabell (x); THIS IS NOT SQL;"]
+    monkeypatch.setattr("flashkort.storage.MIGRATIONS", broken)
+    monkeypatch.setattr("flashkort.storage.SCHEMA_VERSION", len(broken))
+    with pytest.raises(sqlite3.Error):
+        Storage(path)
+
+    db = sqlite3.connect(path)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)  # ikke økt
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "ny_tabell" not in tables  # første setning ble rullet tilbake
+    db.close()
+
+
+def test_database_from_newer_app_is_refused(tmp_path):
+    path = tmp_path / "flashkort.db"
+    db = sqlite3.connect(path)
+    db.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+    db.close()
+    with pytest.raises(RuntimeError):
+        Storage(path)
+
+
+# --- Svar og «kunne ikke»-merking ---
+
+
+def test_first_answer_in_round_sets_and_clears_mark(storage):
+    deck = storage.create_deck("Spansk")
+    hund = storage.add_card(deck.id, "hund", "perro")
+    katt = storage.add_card(deck.id, "katt", "gato")
+
+    storage.record_answer(hund.id, knew=False, first_in_round=True)
+    storage.record_answer(katt.id, knew=True, first_in_round=True)
+    assert [c.front for c in storage.cards(deck.id, only_missed=True)] == ["hund"]
+    assert storage.decks()[0].missed_count == 1
+    assert storage.cards(deck.id)[0].missed is True
+
+    storage.record_answer(hund.id, knew=True, first_in_round=True)  # ny runde: kunne det med en gang
+    assert storage.cards(deck.id, only_missed=True) == []
+
+
+def test_repeat_answers_do_not_change_mark(storage):
+    deck = storage.create_deck("Spansk")
+    hund = storage.add_card(deck.id, "hund", "perro")
+    storage.record_answer(hund.id, knew=False, first_in_round=True)
+    storage.record_answer(hund.id, knew=True, first_in_round=False)  # kunne det da det kom igjen
+    assert [c.front for c in storage.cards(deck.id, only_missed=True)] == ["hund"]  # fortsatt merket
+
+
+def test_editing_card_keeps_mark(storage):
+    deck = storage.create_deck("Spansk")
+    hund = storage.add_card(deck.id, "hund", "pero")
+    storage.record_answer(hund.id, knew=False, first_in_round=True)
+    assert storage.update_card(hund.id, "hund", "perro").missed is True
+
+
+def test_answer_for_missing_card(storage):
+    with pytest.raises(ValueError):
+        storage.record_answer(999, knew=True, first_in_round=True)

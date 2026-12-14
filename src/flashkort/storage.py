@@ -8,11 +8,49 @@ ut senere uten å røre grensesnittet.
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
-# Øk dette tallet når tabellene endres, og legg inn oppgraderingskode i
-# `_create_tables`, så gamle databasefiler kan oppgraderes i stedet for å slettes.
-SCHEMA_VERSION = 1
+# Oppgraderinger av databasen, i rekkefølge. Nummeret på den siste som er kjørt,
+# ligger i `PRAGMA user_version` i databasefilen. Ved oppstart kjøres de som
+# mangler, så eldre databasefiler oppgraderes i stedet for å slettes.
+# Endre ALDRI en migrering som er tatt i bruk: legg til en ny bakerst.
+MIGRATIONS = [
+    # 1: kortstokker og kort
+    """
+    CREATE TABLE decks (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE cards (
+        id         INTEGER PRIMARY KEY,
+        deck_id    INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+        front      TEXT NOT NULL,
+        back       TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX cards_by_deck ON cards(deck_id);
+    """,
+    # 2: svarhistorikk og «kunne ikke»-merking
+    """
+    -- 1 = du svarte «Kunne ikke» første gang kortet kom opp sist du øvde på det
+    ALTER TABLE cards ADD COLUMN missed INTEGER NOT NULL DEFAULT 0;
+
+    -- Ett svar per rad. card_id blir NULL hvis kortet slettes, så historikken
+    -- (og statistikken) beholdes.
+    CREATE TABLE reviews (
+        id             INTEGER PRIMARY KEY,
+        card_id        INTEGER REFERENCES cards(id) ON DELETE SET NULL,
+        knew           INTEGER NOT NULL,  -- 1 = kunne, 0 = kunne ikke
+        first_in_round INTEGER NOT NULL,  -- 1 = første gang kortet kom opp i runden
+        reviewed_at    TEXT NOT NULL      -- lokal tid, "2026-12-14T13:55:02"
+    );
+    CREATE INDEX reviews_by_time ON reviews(reviewed_at);
+    CREATE INDEX reviews_by_card ON reviews(card_id);
+    """,
+]
+SCHEMA_VERSION = len(MIGRATIONS)
 
 
 @dataclass(frozen=True)
@@ -20,6 +58,7 @@ class Deck:
     id: int
     name: str
     card_count: int
+    missed_count: int = 0  # kort merket «kunne ikke»
 
 
 @dataclass(frozen=True)
@@ -28,6 +67,7 @@ class Card:
     deck_id: int
     front: str  # spørsmålet
     back: str  # svaret
+    missed: bool = False  # merket «kunne ikke» (se `record_answer`)
 
 
 class DeckNameTaken(ValueError):
@@ -41,34 +81,24 @@ class Storage:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path)
         self._db.execute("PRAGMA foreign_keys = ON")  # SQLite sjekker ikke REFERENCES uten denne
-        self._create_tables()
+        self._migrate()
 
-    def _create_tables(self) -> None:
+    def _migrate(self) -> None:
+        """Kjør migreringene databasen mangler (alle, hvis den er ny)."""
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0:  # ny, tom database
-            with self._db:  # alt eller ingenting: avbrytes noe, rulles alt tilbake
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(f"Databasen er laget av en nyere versjon av flashkort (skjema {version}).")
+        for number in range(version + 1, SCHEMA_VERSION + 1):
+            # executescript() kjører hver setning for seg. BEGIN/COMMIT gjør hele
+            # migreringen til én transaksjon: alt eller ingenting.
+            try:
                 self._db.executescript(
-                    """
-                    CREATE TABLE decks (
-                        id         INTEGER PRIMARY KEY,
-                        name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                    );
-                    CREATE TABLE cards (
-                        id         INTEGER PRIMARY KEY,
-                        deck_id    INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
-                        front      TEXT NOT NULL,
-                        back       TEXT NOT NULL,
-                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                    );
-                    CREATE INDEX cards_by_deck ON cards(deck_id);
-                    """
+                    f"BEGIN; {MIGRATIONS[number - 1]} PRAGMA user_version = {number}; COMMIT;"
                 )
-                self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        elif version > SCHEMA_VERSION:
-            raise RuntimeError(
-                f"Databasen er laget av en nyere versjon av flashkort (skjema {version})."
-            )
+            except sqlite3.Error:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
 
     def close(self) -> None:
         self._db.close()
@@ -87,16 +117,16 @@ class Storage:
         return Deck(id=cursor.lastrowid, name=name, card_count=0)
 
     def decks(self) -> list[Deck]:
-        """Alle kortstokker i alfabetisk rekkefølge, med antall kort i hver."""
+        """Alle kortstokker i alfabetisk rekkefølge, med antall kort og «kunne ikke»-kort i hver."""
         rows = self._db.execute(
             """
-            SELECT decks.id, decks.name, COUNT(cards.id)
+            SELECT decks.id, decks.name, COUNT(cards.id), COALESCE(SUM(cards.missed), 0)
             FROM decks LEFT JOIN cards ON cards.deck_id = decks.id
             GROUP BY decks.id
             ORDER BY decks.name COLLATE NOCASE
             """
         )
-        return [Deck(id=row[0], name=row[1], card_count=row[2]) for row in rows]
+        return [Deck(*row) for row in rows]
 
     def rename_deck(self, deck_id: int, name: str) -> None:
         name = name.strip()
@@ -141,12 +171,12 @@ class Storage:
         with self._db:
             # RETURNING gir oss raden slik den ble lagret. fetchall() kjører spørringen helt ferdig før commit.
             rows = self._db.execute(
-                "UPDATE cards SET front = ?, back = ? WHERE id = ? RETURNING id, deck_id, front, back",
+                f"UPDATE cards SET front = ?, back = ? WHERE id = ? RETURNING {_CARD_COLUMNS}",
                 (front, back, card_id),
             ).fetchall()
         if not rows:
             raise ValueError(f"Fant ikke kort med id {card_id}.")
-        return Card(*rows[0])
+        return _card(rows[0])
 
     def delete_card(self, card_id: int) -> None:
         with self._db:
@@ -154,10 +184,42 @@ class Storage:
         if cursor.rowcount == 0:
             raise ValueError(f"Fant ikke kort med id {card_id}.")
 
-    def cards(self, deck_id: int) -> list[Card]:
-        """Alle kort i en kortstokk, i den rekkefølgen de ble lagt til."""
+    def cards(self, deck_id: int, only_missed: bool = False) -> list[Card]:
+        """Kortene i en kortstokk, i den rekkefølgen de ble lagt til.
+        Med `only_missed=True` bare kortene som er merket «kunne ikke»."""
         rows = self._db.execute(
-            "SELECT id, deck_id, front, back FROM cards WHERE deck_id = ? ORDER BY id",
-            (deck_id,),
+            f"SELECT {_CARD_COLUMNS} FROM cards WHERE deck_id = ? AND missed >= ? ORDER BY id",
+            (deck_id, int(only_missed)),  # missed >= 0 gir alle, missed >= 1 bare de merkede
         )
-        return [Card(*row) for row in rows]
+        return [_card(row) for row in rows]
+
+    # --- Svar ---
+
+    def record_answer(self, card_id: int, knew: bool, first_in_round: bool, when: datetime | None = None) -> None:
+        """Lagrer et svar under øving.
+
+        Bare det første svaret på et kort i en runde endrer «kunne ikke»-merket:
+        kunne du det med en gang, fjernes merket, ellers settes det. At du til slutt
+        kunne et kort du bommet på, fjerner ikke merket (ellers ville en fullført
+        runde alltid fjernet alle merkene). `when` kan settes i tester.
+        """
+        when = when or datetime.now()  # lokal tid, så dagen stemmer med klokka di
+        try:
+            with self._db:  # begge endringene, eller ingen
+                self._db.execute(
+                    "INSERT INTO reviews (card_id, knew, first_in_round, reviewed_at) VALUES (?, ?, ?, ?)",
+                    (card_id, int(knew), int(first_in_round), when.isoformat(timespec="seconds")),
+                )
+                if first_in_round:
+                    self._db.execute("UPDATE cards SET missed = ? WHERE id = ?", (int(not knew), card_id))
+        except sqlite3.IntegrityError:  # brudd på REFERENCES: kortet finnes ikke
+            raise ValueError(f"Fant ikke kort med id {card_id}.") from None
+
+
+_CARD_COLUMNS = "id, deck_id, front, back, missed"  # rekkefølgen _card() forventer
+
+
+def _card(row: tuple) -> Card:
+    """Gjør en databaserad (i rekkefølgen i _CARD_COLUMNS) om til et Card."""
+    card_id, deck_id, front, back, missed = row
+    return Card(id=card_id, deck_id=deck_id, front=front, back=back, missed=bool(missed))
