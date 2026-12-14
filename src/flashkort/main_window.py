@@ -7,7 +7,6 @@ kortstokklisten og øvingsvisningen (`StudyView`).
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -19,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flashkort import dialogs
 from flashkort.add_card_dialog import AddCardDialog
 from flashkort.deck_editor_dialog import DeckEditorDialog
 from flashkort.storage import Deck, Storage
@@ -107,8 +107,8 @@ class MainWindow(QMainWindow):
     # --- Handlinger ---
 
     def new_deck(self) -> None:
-        name, ok = QInputDialog.getText(self, "Ny kortstokk", "Navn på kortstokken:")
-        if not ok:  # brukeren trykket Avbryt
+        name = dialogs.ask_text(self, "Ny kortstokk", "Navn på kortstokken:", ok="Lag kortstokk")
+        if name is None:  # brukeren trykket Avbryt
             return
         try:
             deck = self.storage.create_deck(name)

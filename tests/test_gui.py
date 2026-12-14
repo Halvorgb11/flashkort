@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from flashkort import dialogs
 from flashkort.add_card_dialog import AddCardDialog
 from flashkort.deck_editor_dialog import DeckEditorDialog
 from flashkort.main_window import MainWindow
@@ -123,21 +124,21 @@ def test_space_on_the_deck_list_does_not_drive_the_hidden_study_view(window):
 
 @pytest.fixture
 def answer_dialogs(monkeypatch):
-    """Erstatter spørsmålsboksene (QMessageBox.question) med et fast svar, og
-    husker spørsmålene. Bruk: `answer_dialogs.reply = QMessageBox.StandardButton.Yes`."""
+    """Erstatter spørsmålsboksene (`dialogs.ask` og `QMessageBox.warning`) med et
+    fast svar, og husker titlene. Bruk: `answer_dialogs.reply = False` for «nei»."""
 
     class Answers:
-        reply = QMessageBox.StandardButton.Yes
+        reply = True  # True = trykk ja-knappen («Slett», «Lagre» …)
         asked: list[str] = []
 
     answers = Answers()
     answers.asked = []
 
-    def fake_question(parent, title, text, *args, **kwargs):
+    def fake_ask(parent, title, text, **kwargs):
         answers.asked.append(title)
         return answers.reply
 
-    monkeypatch.setattr(QMessageBox, "question", fake_question)
+    monkeypatch.setattr(dialogs, "ask", fake_ask)
     monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: answers.asked.append(title))
     return answers
 
@@ -179,7 +180,7 @@ def test_edit_and_save_card(window, spansk, answer_dialogs):
 def test_switching_card_with_unsaved_changes_asks_to_save(window, spansk, answer_dialogs):
     dialog = DeckEditorDialog(window.storage, spansk, parent=window)
     dialog.back_edit.setPlainText("el perro")
-    answer_dialogs.reply = QMessageBox.StandardButton.Save
+    answer_dialogs.reply = True  # «Lagre»
     dialog.table.selectRow(2)
     assert answer_dialogs.asked == ["Ulagrede endringer"]
     assert window.storage.cards(spansk.id)[0].back == "el perro"
@@ -189,7 +190,7 @@ def test_switching_card_with_unsaved_changes_asks_to_save(window, spansk, answer
 def test_closing_with_unsaved_changes_can_discard(window, spansk, answer_dialogs):
     dialog = DeckEditorDialog(window.storage, spansk, parent=window)
     dialog.back_edit.setPlainText("noe feil")
-    answer_dialogs.reply = QMessageBox.StandardButton.Discard
+    answer_dialogs.reply = False  # «Forkast»
     dialog.reject()  # som Esc
     assert answer_dialogs.asked == ["Ulagrede endringer"]
     assert window.storage.cards(spansk.id)[0].back == "perro"  # urørt
@@ -215,7 +216,7 @@ def test_delete_card(window, spansk, answer_dialogs):
 
 def test_delete_card_can_be_cancelled(window, spansk, answer_dialogs):
     dialog = DeckEditorDialog(window.storage, spansk, parent=window)
-    answer_dialogs.reply = QMessageBox.StandardButton.No
+    answer_dialogs.reply = False  # «Avbryt»
     dialog.delete_card()
     assert len(table_rows(dialog)) == 3
 

@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from flashkort import dialogs
 from flashkort.storage import Card, Deck, Storage
 
 
@@ -164,14 +165,14 @@ class DeckEditorDialog(QDialog):
         """Spør om ulagrede endringer skal lagres, før vi bytter kort eller lukker."""
         if not self.has_unsaved_changes():
             return
-        answer = QMessageBox.question(
+        if dialogs.ask(
             self,
             "Ulagrede endringer",
             "Du har endret kortet uten å lagre. Vil du lagre endringene?",
-            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard,
-            QMessageBox.StandardButton.Save,
-        )
-        if answer == QMessageBox.StandardButton.Save:
+            yes="Lagre",
+            no="Forkast",
+            default_yes=True,
+        ):
             self.save_card()
 
     def save_card(self) -> bool:
@@ -198,14 +199,7 @@ class DeckEditorDialog(QDialog):
     def delete_card(self) -> None:
         if self._card is None:
             return
-        answer = QMessageBox.question(
-            self,
-            "Slett kort",
-            f"Vil du slette kortet «{self._card.front}»?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,  # Enter = ikke slett
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not dialogs.confirm_delete(self, "Slett kort", f"Vil du slette kortet «{self._card.front}»?"):
             return
         self.storage.delete_card(self._card.id)
         row = self._row_of(self._card.id)
@@ -232,14 +226,11 @@ class DeckEditorDialog(QDialog):
 
     def delete_deck(self) -> None:
         count = self.table.rowCount()
-        answer = QMessageBox.question(
+        if not dialogs.confirm_delete(
             self,
             "Slett kortstokk",
             f"Vil du slette «{self.deck.name}» og alle {count} kortene i den?\nDette kan ikke angres.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,  # Enter = ikke slett
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        ):
             return
         self.storage.delete_deck(self.deck.id)
         self.deck_deleted = True
