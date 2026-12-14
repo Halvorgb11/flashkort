@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from flashkort import dialogs
 from flashkort.add_card_dialog import AddCardDialog
 from flashkort.deck_editor_dialog import DeckEditorDialog
+from flashkort.edit_card_dialog import EditCardDialog
 from flashkort.main_window import MainWindow
 from flashkort.storage import Storage
 
@@ -316,3 +317,73 @@ def test_double_click_studies_the_whole_deck(window, spansk):
     window.deck_list.itemActivated.emit(window.deck_list.currentItem())  # som dobbeltklikk/Enter
     assert window.study_view.session.total == 3  # alle kortene, ikke bare de merkede
     assert window.study_view.deck_label.text() == "Spansk"
+
+
+# --- Redigere kort midt i en runde ---
+
+
+@pytest.fixture
+def edit_dialog_answers(monkeypatch):
+    """Erstatter EditCardDialog.exec: fyller inn `answers.new_back` og trykker
+    «Lagre», eller trykker «Avbryt» hvis `new_back` er None."""
+
+    class Answers:
+        new_back: str | None = None
+
+    answers = Answers()
+
+    def fake_exec(dialog):
+        if answers.new_back is None:
+            dialog.reject()
+        else:
+            dialog.back_edit.setPlainText(answers.new_back)
+            dialog.save()
+        return dialog.result()
+
+    monkeypatch.setattr(EditCardDialog, "exec", fake_exec)
+    return answers
+
+
+def test_edit_card_during_round(window, spansk, edit_dialog_answers):
+    window.study_selected_deck()
+    view = window.study_view
+    assert view.edit_button.isVisible()
+    front = view.front_label.text()
+    QTest.keyClick(view, Qt.Key.Key_Space)  # vis svar
+
+    edit_dialog_answers.new_back = "rettet svar"
+    QTest.keyClick(view, Qt.Key.Key_R)
+    assert view.back_label.text() == "rettet svar"  # vises med en gang
+    assert view.front_label.text() == front
+    assert view.progress_label.text() == "Kunne: 0 av 3"  # runden går videre der den var
+    saved = {c.front: c.back for c in window.storage.cards(spansk.id)}
+    assert saved[front] == "rettet svar"
+
+    # Rettelsen gjelder også når kortet kommer igjen i en ny runde.
+    QTest.keyClick(view, Qt.Key.Key_Left)  # kunne ikke
+    answer_all(view, {})
+    assert not view.edit_button.isVisible()  # ingen kort å rette når runden er ferdig
+    QTest.keyClick(view, Qt.Key.Key_B)
+    QTest.keyClick(view, Qt.Key.Key_Space)
+    assert view.back_label.text() == "rettet svar"
+
+
+def test_cancel_edit_changes_nothing(window, spansk, edit_dialog_answers):
+    window.study_selected_deck()
+    view = window.study_view
+    front = view.front_label.text()
+    edit_dialog_answers.new_back = None  # Avbryt
+    QTest.keyClick(view, Qt.Key.Key_R)
+    assert view.front_label.text() == front
+    assert view.back_label.text() == ""  # svaret er fortsatt skjult
+    assert [c.back for c in window.storage.cards(spansk.id)] == ["perro", "gato", "pájaro"]
+
+
+def test_edit_dialog_refuses_empty_side(window, spansk, answer_dialogs):
+    card = window.storage.cards(spansk.id)[0]
+    dialog = EditCardDialog(window.storage, card, parent=window)
+    dialog.front_edit.setPlainText("  ")
+    dialog.save()
+    assert answer_dialogs.asked == ["Kunne ikke lagre kortet"]
+    assert dialog.result() == 0  # ikke lukket som «Lagre»
+    assert dialog.card == card

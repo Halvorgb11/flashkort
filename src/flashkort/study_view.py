@@ -6,7 +6,8 @@ Visningen er alltid i én av tre tilstander:
 - ferdig: oppsummering, knappene «Øv på de du bommet på» og «Øv igjen»
 
 Tastatur: Mellomrom = vis svar (og «Øv igjen» til slutt), ← = kunne ikke,
-→ = kunne, B = øv på de du bommet på (til slutt), Esc = tilbake til kortstokkene.
+→ = kunne, R = rediger kortet, B = øv på de du bommet på (til slutt),
+Esc = tilbake til kortstokkene.
 Køen av kort og tellingen styres av `StudySession`. Hvert svar lagres med
 `Storage.record_answer`, som også setter og fjerner «kunne ikke»-merket.
 """
@@ -15,11 +16,12 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from flashkort.edit_card_dialog import EditCardDialog
 from flashkort.session import StudySession
 from flashkort.storage import Card, Storage
 
-QUESTION_HINT = "Mellomrom: vis svar   ·   Esc: tilbake"
-ANSWER_HINT = "←: kunne ikke   ·   →: kunne   ·   Esc: tilbake"
+QUESTION_HINT = "Mellomrom: vis svar   ·   R: rediger kortet   ·   Esc: tilbake"
+ANSWER_HINT = "←: kunne ikke   ·   →: kunne   ·   R: rediger kortet   ·   Esc: tilbake"
 FINISHED_HINT = "Mellomrom: øv igjen   ·   Esc: tilbake"
 FINISHED_WITH_MISSED_HINT = "Mellomrom: øv igjen   ·   B: øv på de du bommet på   ·   Esc: tilbake"
 
@@ -54,6 +56,9 @@ class StudyView(QWidget):
 
         back_button = QPushButton("Tilbake til kortstokker")
         back_button.clicked.connect(self.finished)
+        self.edit_button = QPushButton("Rediger kort")
+        self.edit_button.setToolTip("Rett kortet som vises nå (R)")
+        self.edit_button.clicked.connect(self.edit_current_card)
         self.show_answer_button = QPushButton("Vis svar")
         self.show_answer_button.clicked.connect(self.show_answer)
         self.missed_button = QPushButton("✗  Kunne ikke")
@@ -68,7 +73,7 @@ class StudyView(QWidget):
                               self.practice_missed_button, self.again_button]
         # Knappene skal ikke kunne få fokus. Ellers ville Mellomrom «trykke» på
         # knappen som har fokus (f.eks. Tilbake) i stedet for snarveien under.
-        for button in [back_button, *self.state_buttons]:
+        for button in [back_button, self.edit_button, *self.state_buttons]:
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         # Snarveiene sjekker selv om de passer i tilstanden vi er i.
@@ -76,6 +81,7 @@ class StudyView(QWidget):
         QShortcut(QKeySequence(Qt.Key.Key_Left), self, self.on_left)
         QShortcut(QKeySequence(Qt.Key.Key_Right), self, self.on_right)
         QShortcut(QKeySequence(Qt.Key.Key_B), self, self.on_b)
+        QShortcut(QKeySequence(Qt.Key.Key_R), self, self.edit_current_card)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.finished.emit)
 
         self.hint_label = QLabel()
@@ -88,6 +94,7 @@ class StudyView(QWidget):
 
         bottom = QHBoxLayout()
         bottom.addWidget(back_button)
+        bottom.addWidget(self.edit_button)
         bottom.addStretch()
         for button in self.state_buttons:
             bottom.addWidget(button)
@@ -117,6 +124,7 @@ class StudyView(QWidget):
         """Vis bare knappene som hører til tilstanden vi er i."""
         for button in self.state_buttons:
             button.setVisible(button in visible)
+        self.edit_button.setVisible(not self.session.done)  # ingen kort å rette når runden er ferdig
 
     # --- Tilstander ---
 
@@ -181,6 +189,20 @@ class StudyView(QWidget):
         else:
             self.hint_label.setText(FINISHED_HINT)
             self._show_buttons(self.again_button)
+
+    def edit_current_card(self) -> None:
+        """Rett kortet som vises nå. Runden fortsetter der den var."""
+        if self.session.done:
+            return
+        dialog = EditCardDialog(self.storage, self.session.current, parent=self)
+        if not dialog.exec():  # Avbryt
+            return
+        card = dialog.card
+        self.session.replace_card(card)
+        self.cards = [card if c.id == card.id else c for c in self.cards]  # også ved «Øv igjen»
+        self.front_label.setText(card.front)
+        if self.showing_answer:
+            self.back_label.setText(card.back)
 
     # --- Tastatur ---
 

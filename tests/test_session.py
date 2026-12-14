@@ -83,3 +83,19 @@ def test_missed_cards():
             missed.add(session.current.id)
         session.answer(knew)
     assert {c.id for c in session.missed_cards()} == missed
+
+
+def test_replace_card_keeps_place_and_missed_status():
+    cards = make_cards(3)
+    session = StudySession(cards, rng=random.Random(1))
+    missed = session.current
+    session.answer(knew=False)  # bakerst i køen
+    fixed = Card(id=missed.id, deck_id=1, front="rettet", back="svar")
+    session.replace_card(fixed)
+
+    order = []
+    while not session.done:
+        order.append(session.current)
+        session.answer(knew=True)
+    assert order[-1] == fixed  # fortsatt bakerst, med ny tekst
+    assert session.missed_cards() == [fixed]

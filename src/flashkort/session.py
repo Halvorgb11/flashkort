@@ -55,6 +55,12 @@ class StudySession:
         """Antall kort du kunne på første forsøk. Gir bare mening når runden er ferdig."""
         return self.total - self.missed_count
 
+    def replace_card(self, card: Card) -> None:
+        """Bytt ut kortet med samme id med en ny versjon, f.eks. etter redigering.
+        Plassen i køen og om du har bommet på det, er uendret."""
+        self._cards = [card if c.id == card.id else c for c in self._cards]
+        self._queue = deque(card if c.id == card.id else c for c in self._queue)
+
     def answer(self, knew: bool) -> None:
         """Registrer svaret på kortet som vises nå, og gå videre."""
         card = self._queue.popleft()  # gir IndexError hvis runden er ferdig
