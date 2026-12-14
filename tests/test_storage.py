@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import date, datetime
 
 import pytest
 
@@ -179,6 +180,9 @@ def test_old_database_is_upgraded_and_keeps_cards(tmp_path):
     assert storage.cards(1) == [Card(id=1, deck_id=1, front="hund", back="perro", missed=False)]
     storage.record_answer(1, knew=False, first_in_round=True)  # de nye tabellene virker
     assert storage.decks()[0].missed_count == 1
+    assert storage.cards_created() == 1  # telleren starter med kortene som fantes
+    storage.add_card(1, "katt", "gato")
+    assert storage.cards_created() == 2
     storage.close()
 
 
@@ -244,3 +248,25 @@ def test_editing_card_keeps_mark(storage):
 def test_answer_for_missing_card(storage):
     with pytest.raises(ValueError):
         storage.record_answer(999, knew=True, first_in_round=True)
+
+
+def test_cards_created_counts_deleted_cards_too(storage):
+    deck = storage.create_deck("Spansk")
+    hund = storage.add_card(deck.id, "hund", "perro")
+    storage.add_card(deck.id, "katt", "gato")
+    storage.delete_card(hund.id)
+    assert (storage.cards_created(), storage.card_count()) == (2, 1)
+
+
+def test_failed_add_card_does_not_count(storage):
+    with pytest.raises(ValueError):
+        storage.add_card(999, "hund", "perro")  # stokken finnes ikke
+    assert storage.cards_created() == 0
+
+
+def test_study_days_use_local_date(storage):
+    deck = storage.create_deck("Spansk")
+    hund = storage.add_card(deck.id, "hund", "perro")
+    for when in ["2026-12-13T23:59:59", "2026-12-14T00:00:01", "2026-12-14T18:00:00"]:
+        storage.record_answer(hund.id, knew=True, first_in_round=True, when=datetime.fromisoformat(when))
+    assert storage.study_days() == [date(2026, 12, 13), date(2026, 12, 14)]

@@ -387,3 +387,32 @@ def test_edit_dialog_refuses_empty_side(window, spansk, answer_dialogs):
     assert answer_dialogs.asked == ["Kunne ikke lagre kortet"]
     assert dialog.result() == 0  # ikke lukket som «Lagre»
     assert dialog.card == card
+
+
+# --- Statistikk ---
+
+
+def test_stats_bar_updates_after_round(window, spansk):
+    bar = window.stats_bar
+    assert (bar.streak.text(), bar.practiced.text(), bar.created.text(), bar.now.text()) == (
+        "0 dager", "0", "3", "3")
+
+    window.study_selected_deck()
+    answer_all(window.study_view, {"hund": False})
+    QTest.keyClick(window.study_view, Qt.Key.Key_Escape)
+
+    assert bar.streak.text() == "1 dag"  # øvd i dag
+    assert bar.longest.text() == "1 dag"
+    assert bar.practiced.text() == "3"  # hund telles én gang, selv om den kom igjen
+    assert bar.streak_caption.text() == "Streak"
+
+
+def test_stats_bar_warns_when_streak_is_at_risk(window, spansk):
+    from datetime import datetime, timedelta
+
+    card = window.storage.cards(spansk.id)[0]
+    window.storage.record_answer(card.id, knew=True, first_in_round=True,
+                                 when=datetime.now() - timedelta(days=1))
+    window.refresh_decks()
+    assert window.stats_bar.streak.text() == "1 dag"
+    assert window.stats_bar.streak_caption.text() == "Streak · øv i dag!"

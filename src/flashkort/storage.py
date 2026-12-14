@@ -8,7 +8,7 @@ ut senere uten å røre grensesnittet.
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 # Oppgraderinger av databasen, i rekkefølge. Nummeret på den siste som er kjørt,
@@ -48,6 +48,15 @@ MIGRATIONS = [
     );
     CREATE INDEX reviews_by_time ON reviews(reviewed_at);
     CREATE INDEX reviews_by_card ON reviews(card_id);
+    """,
+    # 3: tellere for statistikk som ikke kan regnes ut fra de andre tabellene
+    """
+    CREATE TABLE counters (
+        name  TEXT PRIMARY KEY,
+        value INTEGER NOT NULL
+    );
+    -- Kort laget før denne versjonen: vi vet bare om dem som fortsatt finnes.
+    INSERT INTO counters (name, value) SELECT 'cards_created', COUNT(*) FROM cards;
     """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
@@ -154,11 +163,12 @@ class Storage:
         if not front or not back:
             raise ValueError("Kortet må ha tekst både på forsiden og baksiden.")
         try:
-            with self._db:
+            with self._db:  # kortet og telleren, eller ingen av dem
                 cursor = self._db.execute(
                     "INSERT INTO cards (deck_id, front, back) VALUES (?, ?, ?)",
                     (deck_id, front, back),
                 )
+                self._db.execute("UPDATE counters SET value = value + 1 WHERE name = 'cards_created'")
         except sqlite3.IntegrityError:  # brudd på REFERENCES: kortstokken finnes ikke
             raise ValueError(f"Fant ingen kortstokk med id {deck_id}.") from None
         return Card(id=cursor.lastrowid, deck_id=deck_id, front=front, back=back)
@@ -214,6 +224,27 @@ class Storage:
                     self._db.execute("UPDATE cards SET missed = ? WHERE id = ?", (int(not knew), card_id))
         except sqlite3.IntegrityError:  # brudd på REFERENCES: kortet finnes ikke
             raise ValueError(f"Fant ikke kort med id {card_id}.") from None
+
+
+    # --- Statistikk (regnes ut i stats.py) ---
+
+    def study_days(self) -> list[date]:
+        """Dagene (lokal dato) du har svart på minst ett kort, eldste først."""
+        rows = self._db.execute("SELECT DISTINCT substr(reviewed_at, 1, 10) FROM reviews ORDER BY 1")
+        return [date.fromisoformat(row[0]) for row in rows]
+
+    def cards_practiced(self) -> int:
+        """Kort øvd totalt. Bare første svar per kort per runde telles, så et kort
+        du bommet på og så kunne, teller som ett."""
+        return self._db.execute("SELECT COUNT(*) FROM reviews WHERE first_in_round = 1").fetchone()[0]
+
+    def cards_created(self) -> int:
+        """Kort laget totalt, også de som er slettet senere."""
+        return self._db.execute("SELECT value FROM counters WHERE name = 'cards_created'").fetchone()[0]
+
+    def card_count(self) -> int:
+        """Antall kort som finnes nå, i alle kortstokkene."""
+        return self._db.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
 
 
 _CARD_COLUMNS = "id, deck_id, front, back, missed"  # rekkefølgen _card() forventer

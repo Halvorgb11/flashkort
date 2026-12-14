@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
 from flashkort import dialogs
 from flashkort.add_card_dialog import AddCardDialog
 from flashkort.deck_editor_dialog import DeckEditorDialog
+from flashkort.stats import collect
+from flashkort.stats_bar import StatsBar
 from flashkort.storage import Deck, Storage
 from flashkort.study_view import StudyView
 
@@ -32,7 +34,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Flashkort")
         self.resize(720, 520)
 
-        # --- Side 1: kortstokklisten ---
+        # --- Side 1: statistikk og kortstokklisten ---
+        self.stats_bar = StatsBar()
         self.empty_hint = QLabel("Ingen kortstokker ennå. Trykk «Ny kortstokk» for å begynne.")
         self.deck_list = QListWidget()
         # Dobbeltklikk eller Enter. Lambda fordi signalet sender med raden, og den
@@ -63,6 +66,7 @@ class MainWindow(QMainWindow):
 
         deck_page = QWidget()
         layout = QVBoxLayout(deck_page)
+        layout.addWidget(self.stats_bar)
         layout.addWidget(QLabel("<b>Kortstokker</b>"))
         layout.addWidget(self.empty_hint)
         layout.addWidget(self.deck_list)
@@ -82,8 +86,9 @@ class MainWindow(QMainWindow):
     # --- Kortstokklisten ---
 
     def refresh_decks(self, select_id: int | None = None) -> None:
-        """Henter kortstokkene på nytt fra databasen. Beholder valgt stokk,
-        eller velger `select_id` hvis den er gitt."""
+        """Henter kortstokkene og statistikken på nytt fra databasen. Beholder
+        valgt stokk, eller velger `select_id` hvis den er gitt."""
+        self.stats_bar.show_stats(collect(self.storage))
         if select_id is None and (deck := self.selected_deck()):
             select_id = deck.id
 
