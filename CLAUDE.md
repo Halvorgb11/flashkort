@@ -3,7 +3,7 @@
 ## Om prosjektet
 Privat flashkort-app som kjører lokalt på Mac-en. Python med Qt-grensesnitt. Bare til eget bruk: ingen sky, ingen brukerkontoer, alle data lagres lokalt. Unntak (2026-12-27): når brukeren ber om kortforslag, sendes PDF-en eller teksten til Claude API (se `ROADMAP.md`).
 
-**Status (2026-12-27):** du kan lage, redigere og slette kortstokker og kort, og øve med «Kunne / Kunne ikke». Du kan også øve bare på kortene du bommet på, rette kort midt i en runde og se statistikk (streak, kort øvd, kort laget). Appen har et pikselert tema, «Studerkammeret». Med «Les inn» kan du lime inn lister og lage mange kort på én gang (fase 0 og 1 i `ROADMAP.md`). 124 tester går gjennom.
+**Status (2026-12-27):** du kan lage, redigere og slette kortstokker og kort, og øve med «Kunne / Kunne ikke». Du kan også øve bare på kortene du bommet på, rette kort midt i en runde og se statistikk (streak, kort øvd, kort laget). Appen har et pikselert tema, «Studerkammeret». Med «Les inn» kan du lime inn lister og lage mange kort på én gang, eller få kortforslag fra en PDF eller tekst med Claude Haiku 5.5 (fase 0–2 i `ROADMAP.md`). Fase 2 er ikke prøvd mot det ekte API-et ennå. 151 tester går gjennom.
 
 ## Arbeidsregler for Claude
 - **Hold denne filen oppdatert.** Når noe viktig bestemmes eller endres (formål, funksjoner, stack, mappestruktur, kommandoer, konvensjoner, kjente fallgruver), oppdater relevant seksjon her i samme arbeidsøkt.
@@ -17,6 +17,8 @@ Privat flashkort-app som kjører lokalt på Mac-en. Python med Qt-grensesnitt. B
 ## Teknologi / stack
 - Python 3.12, prosjekt og avhengigheter styres med `uv` (`pyproject.toml` + `uv.lock`). Systemets `python3` er 3.9 og brukes ikke.
 - `pyside6-essentials` (6.12): Qt for Python. Bare grunnmodulene (QtCore, QtGui, QtWidgets, QtTest), mye mindre enn hele `pyside6`. Importeres som `PySide6`.
+- `anthropic` (2.25): Claude API-et, for kortforslag. Bruker `httpx2`, ikke `httpx`.
+- `pypdf`: sidetall, tittel og oppdeling av PDF-er (Claude leser selve PDF-en).
 - Utseendet: Qt Widgets med stilark (QSS) og stilen Fusion, pikselgrafikk som PNG og to pikselfonter fra Google Fonts (SIL Open Font License, lisensene ligger ved siden av fontene).
 - SQLite via `sqlite3` i standardbiblioteket.
 - `pytest` (dev) for tester.
@@ -59,7 +61,12 @@ Slik virker det:
 - **Les inn** (veiviser, `ImportDialog`):
   1. Lim inn tekst. Formatet og skilletegnet gjettes, men kan velges. Formatene er én linje per kort (tabulator, `–`, `-`, `=`, `;`, `:`, `,`, `->`, CSV og Anki-eksport), blokker skilt med tom linje, og `Q:` / `A:`.
   2. Gå gjennom forslagene i en tabell. Du velger kortstokk eller «Ny kortstokk …», og retter med dobbeltklikk (¶ = linjeskift). Duplikater, kort som står to ganger og kort som mangler tekst er krysset bort. «Legg til N kort» lagrer, og Cmd+Enter går videre eller lagrer.
-  - Hver innlesing lagres i `imports`. PDF (med Claude) og Word kommer i fase 2 og 3.
+  - **PDF og Claude:** «Velg PDF …» (eller dra en PDF inn i vinduet) sender PDF-en til Claude Haiku 5.5. Innlimt tekst kan også sendes til Claude («Lag kort med: Claude»).
+    - Du velger antall (få / middels / mange), språk og fokus.
+    - Før du sender, vises et anslag over kostnaden. Under kjøringen vises en fremdriftslinje, og «Avbryt» stopper etter delen som pågår.
+    - I gjennomgangen ser du sidenummeret og et kildeutdrag (verktøytips). For en PDF foreslås en ny kortstokk med navnet Claude foreslo.
+  - Hver innlesing lagres i `imports`, med forbruket hos Claude. Word kommer i fase 3.
+  - **API-nøkkelen** ligger i macOS-nøkkelringen (tjeneste `flashkort`, konto `anthropic-api-key`). Den legges inn med `security add-generic-password -s flashkort -a anthropic-api-key -w` i Terminal. `ANTHROPIC_API_KEY` i miljøet går foran.
 - Ikke laget ennå: flytte kort til en annen stokk, slette kort midt i en runde, søk, statistikk per kortstokk, og repetisjon over flere dager (SM-2/FSRS).
 
 ## Mappestruktur
@@ -80,8 +87,19 @@ Slik virker det:
     - `model.py`: `Document` (det en kilde blir til), `CardDraft` (et kortforslag med `status` og `keep`) og `Status`.
     - `cleanup.py`: `normalize`, `key` og `clean(drafts, existing_fronts)`. Duplikat = samme forside (`casefold`, så også æøå) som et kort i kortstokken.
     - `parsers.py`: `parse(text, fmt, separator) -> ParseResult` (forslag, format, skilletegn, `describe()`). `Format` er AUTO, LINES, BLOCKS og QA. Gjetting: Q/A hvis de fleste linjene er merket, ellers skilletegnet som finnes i minst 60 % av linjene, ellers blokker (minst to, skilt av tomme linjer).
-    - `pipeline.py`: `save(storage, drafts, source, deck_id | new_deck_name)`. Lagrer forslagene som er huket av, og sletter en ny kortstokk igjen hvis lagringen feiler.
-  - `import_dialog.py`: `ImportDialog(storage, selected_deck_id)`, veiviseren «Les inn» med to sider (kilde og gjennomgang). `self.drafts` er listen med forslag, og ryddes på nytt (`_reclean`) etter hver endring, men avkrysningen beholdes der statusen er den samme. `saved_deck` forteller hovedvinduet hvor kortene havnet.
+    - `apikey.py`: `api_key()` henter nøkkelen fra miljøet eller nøkkelringen (`security find-generic-password`), ellers `MissingApiKey` med en forklaring.
+    - `pdf.py`: `read_pdf` gir tittel og sidetall, og `split_pdf` deler i `PdfPart`-er på høyst 20 sider og 24 MB. En bit som blir for stor, halveres. Feil gir `PdfError` med norsk melding.
+    - `generator.py`: `ClaudeGenerator.generate(part, options) -> Generation`.
+      - `MODEL = "claude-haiku-5-5"` og `PRICE_PER_MILLION`.
+      - Systemprompten står i `SYSTEM_PROMPT`. Svaret kommer som strukturert output (`messages.parse` med Pydantic-skjemaet `_Answer`), med `effort: low`.
+      - Avslag og svar som blir for lange, blir advarsler. API-feil blir `GeneratorError` med norsk melding.
+      - `Part` er én forespørsel (PDF-bytes eller tekst), og `Options` er antall, språk og fokus.
+    - `pipeline.py`:
+      - `parts_of(document)` deler et dokument i deler, og `split_text` deler tekst ved avsnitt (40 000 tegn).
+      - `estimate(parts)` anslår uten nett (3 000 tokens per side), og `format_cost` viser øre eller kroner.
+      - `generate(parts, generator, options, on_progress, should_stop)` kjører delene etter tur.
+      - `save(storage, drafts, source, deck_id | new_deck_name)` lagrer forslagene som er huket av, og sletter en ny kortstokk igjen hvis lagringen feiler.
+  - `import_dialog.py`: `ImportDialog(storage, selected_deck_id)`, veiviseren «Les inn» med tre sider: kilde, arbeid og gjennomgang (`SOURCE`, `WORKING`, `REVIEW`). Claude kjører i `GenerationThread` (QThread). `dialog.generator` kan byttes ut i tester. `self.drafts` er listen med forslag, og ryddes på nytt (`_reclean`) etter hver endring, men avkrysningen beholdes der statusen er den samme. `saved_deck` forteller hovedvinduet hvor kortene havnet.
   - `main_window.py`: `MainWindow`, med to sider i en `QStackedWidget`: statistikk og kortstokkliste på den ene, `StudyView` på den andre. `refresh_decks` oppdaterer også statistikken.
   - `stats_bar.py`: `StatsBar`, de fem statistikkflisene.
   - `study_view.py`: `StudyView(storage)`, øvingsvisningen med tre tilstander (spørsmål, svar, ferdig). Lagrer hvert svar. Sender signalet `finished` når du vil tilbake.
@@ -101,14 +119,16 @@ Slik virker det:
   - `__init__.py`: bare en docstring. Importerer ikke Qt, så tester av lagringen slipper å laste Qt.
 - `tools/`:
   - `draw_theme.py`: tegner all pikselgrafikken (tre, pergament, knapper, felt, rullefelt, ikoner, segl, gjenstander) i kunstpiksler, og lagrer den forstørret 3 og 6 ganger uten utjevning. Faste frø, så resultatet blir likt hver gang.
-  - `screenshots.py`: skjermbilder av alle skjermene og dialogene med eksempeldata, lagret i `build/skjermbilder/`.
+  - `screenshots.py`: skjermbilder av alle skjermene og dialogene med eksempeldata, lagret i `build/skjermbilder/`. «Les inn» med PDF vises med falske forslag, så det koster ingenting.
+  - `try_generator.py`: prøver kortlageren mot det ekte API-et på en PDF eller tekstfil, og skriver ut kortene og kostnaden. Den viser anslaget og spør før den sender.
 - `tests/`:
   - `conftest.py`: `qapp`-fixturen og `QT_QPA_PLATFORM=offscreen`.
   - `test_storage.py`, inkludert migreringer og oppgradering fra versjon 1.
   - `test_session.py`.
   - `test_importing.py`: rydding og lagring i «Les inn».
   - `test_parsers.py`: formatene og gjettingen.
-  - `test_import_dialog.py`: veiviseren.
+  - `test_import_dialog.py`: veiviseren, også PDF-flyten med en falsk kortlager og en ekte bakgrunnstråd.
+  - `test_claude_import.py`: nøkkelen, PDF-oppdelingen, kortlageren med en falsk klient (forespørselen, advarsler og feilmeldinger) og rørledningen. **Ingen tester kaller API-et.**
   - `test_stats.py`: streak-tilfeller og `collect`.
   - `test_theme.py`: stilarket kan leses uten advarsler, alle bildene finnes, Retina-filene brukes riktig, og vinduet holder størrelsen. Fixturen `themed` legger temaet på og fjerner det etterpå. De andre GUI-testene kjører uten tema.
   - `test_gui.py`: klikker seg gjennom appen uten synlige vinduer. Fixturer:
@@ -140,6 +160,7 @@ Slik virker det:
 - `uv run flashkort`: start appen.
 - `uv run pytest`: kjør tester.
 - `uv run python tools/draw_theme.py`: tegn grafikken til temaet på nytt (etter endringer i tegningene eller i `theme/art.py`).
+- `uv run python tools/try_generator.py fil.pdf [--antall få|middels|mange] [--språk engelsk] [--ja]`: prøv Claude mot det ekte API-et. Det koster litt, så kjør det bare når brukeren ber om det.
 - `uv run python tools/screenshots.py [--retina]`: skjermbilder til `build/skjermbilder/`. Med `QT_QPA_PLATFORM=cocoa` foran tegnes de på den ekte skjermen, med macOS sin tekstmotor.
 - `uv sync`: installer avhengigheter. `uv add <pakke>`: legg til en avhengighet.
 - Git: lokalt repo (opprettet 2026-12-14), branch `main`, ingen remote. Commit-e-posten i repoet er GitHubs noreply-adresse (`git config user.email`), som i `docxreader`. Ikke bruk den private e-posten. Én commit per ferdige funksjon, med melding på norsk.
@@ -171,6 +192,12 @@ Slik virker det:
 - Skjulte widgets teller ikke i et oppsett, men synlige gjør det, også før første runde. `StudyView` skjuler derfor tilstandsknappene i `__init__`. Ellers ville alle sju stått på én linje og gjort vinduet bredere enn 1100.
 - `QTableWidget.itemChanged` sendes også når koden selv fyller tabellen. `ImportDialog._fill_table` bruker derfor `blockSignals(True)` mens den fyller, ellers ville hver rad utløst en ny rydding.
 - Radhøyden i `QTableWidget` følger ikke fonten i stilarket. `DeckEditorDialog` setter den selv etter `ensurePolished()`.
+- `anthropic` 2.x bruker `httpx2`. I tester lages API-feil med `httpx2.Request` og `httpx2.Response`, for eksempel `anthropic.RateLimitError("…", response=httpx2.Response(429, request=…), body=None)`.
+- `messages.parse(output_format=…, output_config={"effort": "low"})` slår sammen skjemaet og effort i `output_config`, så begge kan sendes.
+- PDF-er sendes som base64, som gjør dem omtrent en tredjedel større. Grensen er 32 MB per forespørsel, så en bit må være under ca. 24 MB.
+- Haiku 5.5 koster fem ganger så mye over 100 000 tokens per forespørsel. Derfor høyst 20 sider per bit.
+- En `QThread` som slettes mens den kjører, krasjer appen. `ImportDialog` legger tråden i `_running_threads` til den er ferdig, og kobler fra signalene hvis dialogen lukkes underveis.
+- I `str.format`-uttrykk med tusenskille (`f"{n:,}"`): bytt bare kommaet i tallet, ikke i hele teksten, ellers forsvinner desimalkommaet i «1,50 kr».
 - I `string.Template` må navnene være unike: `heading` var både en farge og en størrelse, og det ble `#f0c56apx`. Derfor brukes prefiksene `size_` og `nine_`.
 - Bruk `QT_QPA_PLATFORM=offscreen` for å kjøre Qt uten synlige vinduer (tester og skjermbilder). Meldingen «This plugin does not support propagateSizeHints()» er ufarlig.
 
@@ -184,6 +211,7 @@ Slik virker det:
 - 2026-12-27: Brukeren valgte stilprøve A, «Studerkammeret» (se Funksjoner). Vi blir i Qt Widgets med QSS.
 - 2026-12-27: Grafikken tegnes av et skript og lagres som PNG i repoet, i stedet for å tegnes når appen starter. Appen starter da raskere, og bildene kan ses på og sammenlignes.
 - 2026-12-27: Én kunstpiksel er 3 × 3 punkter (`SCALE`), også i fontene der det går (brødtekst 33 px). Små tekster (forklaringer og hjelpetekst) har 2 × 2.
+- 2026-12-27: API-nøkkelen ligger i macOS-nøkkelringen, valgt av brukeren. Den hentes med `security`, uten en ekstra pakke.
 - 2026-12-27: Innlesing av informasjon bygges etter `ROADMAP.md`.
   - PDF er viktigst, deretter Word.
   - Det er greit at tekst og PDF-er sendes til Claude.
@@ -193,5 +221,5 @@ Slik virker det:
 ## Åpne spørsmål
 - Utseende videre? Mulige neste steg: animasjon når kortet snus, lyd (krever `pyside6-addons` eller `afplay`), flere gjenstander på pulten, eller et eget appikon.
 - GitHub? I så fall som **privat** repo.
-- **Innlesing (2026-12-27):** følg `ROADMAP.md`. Fase 0 og 1 er ferdige, og alle beslutningene er tatt. Neste er fase 2, PDF med Claude Haiku 5.5. docxreader gjenbrukes til Word etter små endringer der (beslutning 5 i roadmapen), og endringene gjøres først i fase 3.
+- **Innlesing (2026-12-27):** følg `ROADMAP.md`. Fase 0 og 1 er ferdige. Fase 2 (PDF med Claude Haiku 5.5) er bygget og testet uten nett, men ikke prøvd mot det ekte API-et: brukeren må først legge API-nøkkelen i nøkkelringen. Spør før et ekte kall, selv om det koster lite. docxreader gjenbrukes til Word etter små endringer der (beslutning 5 i roadmapen), og endringene gjøres først i fase 3.
 - Andre funksjoner? Kandidater: statistikk per kortstokk eller over tid (graf), flytte kort mellom stokker, slette kort midt i øvingen og repetisjonsalgoritme (SM-2/FSRS) basert på `reviews`. (Import fra CSV er med i roadmapen.)

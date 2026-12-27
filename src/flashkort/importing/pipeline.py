@@ -1,7 +1,107 @@
-"""Rørledningen i «Les inn». Foreløpig bare siste steg: lagring av godkjente forslag."""
+"""Rørledningen i «Les inn»: dokument → deler → kortforslag fra Claude → lagring.
 
-from flashkort.importing.model import CardDraft, Status
+- `parts_of(document)` deler et dokument i biter Claude kan lese (PDF-sider eller tekst).
+- `estimate(parts, options)` anslår tokens og pris før noe sendes, uten nett.
+- `generate(parts, generator, options, …)` sender delene én om gangen og slår svarene sammen.
+- `save(…)` lagrer forslagene du har godkjent.
+
+De faste reglene (`parsers.parse`) trenger ingen deler, og går rett til gjennomgangen.
+"""
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from flashkort.importing.generator import PRICE_PER_MILLION, Generation, Options, Part
+from flashkort.importing.model import CardDraft, Document, Status
+from flashkort.importing.pdf import TOKENS_PER_PAGE, split_pdf
 from flashkort.storage import Card, Deck, Import, Storage
+
+MAX_TEXT_CHARS = 40_000  # tekst deles i biter på høyst så mange tegn (ca. 10 000–15 000 tokens)
+PROMPT_TOKENS = 700  # systemprompt og instruksjoner, per forespørsel
+OUTPUT_SHARE = 0.25  # anslag: svaret er omtrent en firedel så langt som det Claude leser
+NOK_PER_USD = 10  # omtrentlig, bare til visning
+
+
+def split_text(text: str, max_chars: int = MAX_TEXT_CHARS) -> list[str]:
+    """Deler lang tekst ved avsnitt (tom linje), så ingen bit blir lengre enn max_chars."""
+    parts: list[str] = []
+    current = ""
+    for paragraph in text.split("\n\n"):
+        while len(paragraph) > max_chars:  # ett avsnitt som alene er for langt
+            parts.append(paragraph[:max_chars])
+            paragraph = paragraph[max_chars:]
+        if current and len(current) + 2 + len(paragraph) > max_chars:
+            parts.append(current)
+            current = paragraph
+        else:
+            current = f"{current}\n\n{paragraph}" if current else paragraph
+    if current.strip():
+        parts.append(current)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def parts_of(document: Document) -> list[Part]:
+    """PDF-en i sidebiter, eller teksten i avsnittsbiter. Gir PdfError for en PDF som ikke kan leses."""
+    if document.path is not None:
+        return [Part(pdf=p.data, first_page=p.first_page, last_page=p.last_page) for p in split_pdf(document.path)]
+    return [Part(text=t) for t in split_text(document.text)]
+
+
+@dataclass(frozen=True)
+class Estimate:
+    input_tokens: int
+    output_tokens: int
+
+    @property
+    def cost_usd(self) -> float:
+        price_in, price_out = PRICE_PER_MILLION
+        return (self.input_tokens * price_in + self.output_tokens * price_out) / 1_000_000
+
+
+def estimate(parts: list[Part]) -> Estimate:
+    """Grovt anslag over tokens, uten å spørre API-et. Heller for høyt enn for lavt."""
+    tokens = 0
+    for part in parts:
+        pages = part.last_page - part.first_page + 1 if part.pdf is not None else 0
+        tokens += PROMPT_TOKENS + pages * TOKENS_PER_PAGE + len(part.text) // 3
+    return Estimate(tokens, math.ceil(tokens * OUTPUT_SHARE))
+
+
+def format_cost(usd: float) -> str:
+    """«under 1 øre», «ca. 4 øre» eller «ca. 1,20 kr»."""
+    ore = usd * NOK_PER_USD * 100
+    if ore < 1:
+        return "under 1 øre"
+    if ore < 100:
+        return f"ca. {math.ceil(ore)} øre"
+    kroner = f"{ore / 100:.2f}".replace(".", ",")  # norsk desimalkomma
+    return f"ca. {kroner} kr"
+
+
+def generate(parts: list[Part], generator, options: Options,
+             on_progress: Callable[[int, int, Part], None] | None = None,
+             should_stop: Callable[[], bool] | None = None) -> Generation:
+    """Sender delene én om gangen. `on_progress(nummer, antall, del)` kalles før hver del.
+    `should_stop()` sjekkes mellom delene, så «Avbryt» beholder det som alt er laget.
+
+    Feil som stopper alt (ingen nøkkel, ingen nett) kommer som GeneratorError.
+    """
+    drafts: list[CardDraft] = []
+    deck_name, tokens_in, tokens_out, warnings = "", 0, 0, []
+    for number, part in enumerate(parts, start=1):
+        if should_stop and should_stop():
+            warnings.append(f"Avbrutt etter {number - 1} av {len(parts)} deler.")
+            break
+        if on_progress:
+            on_progress(number, len(parts), part)
+        result = generator.generate(part, options)
+        drafts += result.drafts
+        deck_name = deck_name or result.deck_name
+        tokens_in += result.input_tokens
+        tokens_out += result.output_tokens
+        warnings += result.warnings
+    return Generation(drafts, deck_name, tokens_in, tokens_out, tuple(warnings))
 
 
 def save(storage: Storage, drafts: list[CardDraft], source: Import,

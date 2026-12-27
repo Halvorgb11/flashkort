@@ -21,6 +21,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 if RETINA:
     os.environ["QT_SCALE_FACTOR"] = "2"  # må settes før Qt starter
 
+from pypdf import PdfWriter
 from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QWidget
@@ -29,7 +30,9 @@ from flashkort import dialogs, theme
 from flashkort.add_card_dialog import AddCardDialog
 from flashkort.deck_editor_dialog import DeckEditorDialog
 from flashkort.edit_card_dialog import EditCardDialog
-from flashkort.import_dialog import ImportDialog
+from flashkort.import_dialog import WORKING, ImportDialog
+from flashkort.importing.generator import Generation
+from flashkort.importing.model import CardDraft
 from flashkort.main_window import MainWindow
 from flashkort.storage import Storage
 
@@ -142,9 +145,40 @@ def main() -> None:
         "bil – coche\nlang setning – una frase muy larga\nque sigue\neple – manzana\nKATT – el gato"
     )
     shoot(read_in, "11_les_inn")
-    read_in.show_review()
+    read_in.next_step()
     shoot(read_in, "12_les_inn_gjennomgang")
     read_in.close()
+
+    # PDF med Claude: en eksempel-PDF, og falske forslag i stedet for et ekte kall (koster ingenting)
+    writer = PdfWriter()
+    for _ in range(34):
+        writer.add_blank_page(width=595, height=842)
+    writer.add_metadata({"/Title": "Cellebiologi"})
+    pdf_path = OUT / "cellebiologi.pdf"
+    with open(pdf_path, "wb") as file:
+        writer.write(file)
+    pdf = ImportDialog(storage, spansk.id, parent=window)
+    pdf.choose_pdf(pdf_path)
+    shoot(pdf, "13_pdf_valgt")
+    pdf.pages.setCurrentIndex(WORKING)
+    pdf.progress_bar.setRange(0, 2)
+    pdf.progress_bar.setValue(1)
+    pdf.progress_label.setText("Del 2 av 2: side 21–34 …")
+    shoot(pdf, "14_claude_jobber")
+    suggestions = [
+        ("Hva kalles cellens kraftverk?", "Mitokondriene", "Mitokondriene er cellens kraftverk", 3),
+        ("Hva lager ribosomene?", "Proteiner", "Ribosomene lager proteiner", 5),
+        ("Hva omgir cellen?", "Cellemembranen", "Cellemembranen omgir cellen", 2),
+        ("Hvor ligger arvestoffet i en eukaryot celle?", "I cellekjernen", "Arvestoffet ligger i kjernen", 7),
+        ("Hva er fotosyntese?", "Planter lager sukker av CO2 og vann ved hjelp av lys",
+         "Fotosyntesen skjer i kloroplastene", 22),
+    ]
+    pdf._on_generated(Generation(
+        [CardDraft(f, b, source_excerpt=e, page=page) for f, b, e, page in suggestions],
+        deck_name="Cellebiologi", input_tokens=98_000, output_tokens=2_400,
+    ))
+    shoot(pdf, "15_pdf_gjennomgang")
+    pdf.close()
 
     QTimer.singleShot(0, app.quit)
     print(f"Ferdig: {OUT}")

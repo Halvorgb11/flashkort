@@ -89,7 +89,7 @@ Veiviseren og gjennomgangstabellen trengs for alle kilder, også PDF. Derfor byg
 ### Fase 2: PDF med Claude (stor), viktigst for brukeren
 - **Kallet:**
   - Ny avhengighet: `anthropic` (det offisielle SDK-et).
-  - Strukturert output (`client.messages.parse()` med et Pydantic-skjema) gir en gyldig liste med `{forside, bakside, kildeutdrag}` og et forslag til navn på kortstokken. At Haiku 5.5 støtter strukturert output, sjekkes mot Models API før vi bygger. Hvis den ikke gjør det, bruker vi et verktøy med `strict: true`.
+  - Strukturert output (`client.messages.parse()` med et Pydantic-skjema) gir en gyldig liste med `{forside, bakside, kildeutdrag}` og et forslag til navn på kortstokken. Haiku 5.5 støtter strukturert output (sjekket i API-dokumentasjonen).
   - PDF-en sendes som `document`-blokk (base64), og Claude leser både teksten og sidebildene. Grensen er 32 MB og 600 sider per forespørsel.
 - **Modell: Claude Haiku 5.5** (`claude-haiku-5-5`), valgt av brukeren for å holde kostnaden nede til prosjektet er ferdig. Bedre kvalitet kan komme senere.
   - Modellnavnet står ett sted i koden, så det er lett å bytte.
@@ -108,10 +108,10 @@ Veiviseren og gjennomgangstabellen trengs for alle kilder, også PDF. Derfor byg
 - **Arbeidet kjører i en bakgrunnstråd**, så vinduet ikke fryser.
 - **Kildeutdraget og sidenummeret** vises i gjennomgangen, så du ser hva kortet bygger på.
 - **Kostnad:**
-  - Før kjøringen vises et estimat, regnet ut med token-telling i API-et.
+  - Før kjøringen vises et estimat. Det regnes ut uten nett, med 3 000 tokens per side som er i øvre ende, så det trengs ikke et ekstra kall.
   - Med Haiku 5.5 koster en PDF på 20 sider noen få øre.
   - Etterpå lagres forbruket på importen.
-- **Nøkkelen:** SDK-et finner den selv, enten fra `ANTHROPIC_API_KEY` eller fra `ant auth login`. Den lagres aldri i databasen eller i repoet.
+- **Nøkkelen** ligger i macOS-nøkkelringen, valgt av brukeren, og hentes med `security find-generic-password`. Den lagres aldri i databasen eller i repoet.
 - **Feil vises på norsk:** ingen nett, ingen nøkkel, for mange forespørsler, for stor fil, eller at Claude avslo (`stop_reason: "refusal"`, som ikke har noen automatisk reserve på Haiku 5.5).
 - **Tester:** pytest kaller aldri API-et, men bruker en falsk generator. Et eget skript, `tools/try_generator.py`, kan kjøres mot det ekte API-et. Det koster noen øre, så det kjøres bare når brukeren ber om det.
 - **Ferdig når:** en PDF med forelesningsnotater blir gode kortforslag med kildeutdrag, og du kan legge dem i en ny kortstokk med PDF-ens tittel som forslag til navn.
@@ -156,7 +156,7 @@ Veiviseren og gjennomgangstabellen trengs for alle kilder, også PDF. Derfor byg
 |---|---|---|---|---|---|
 | 0 | Batch-lagring, duplikatsjekk og importhistorikk | – | migrering 4 | liten | ferdig 2026-12-27 |
 | 1 | Veiviseren: lim inn lister og tabeller, med gjennomgang | – | – | middels | ferdig 2026-12-27 |
-| 2 | Kortforslag fra PDF (og limt tekst) med Claude Haiku 5.5 | `anthropic`, `pypdf` | (bruker `imports`) | stor | ikke startet |
+| 2 | Kortforslag fra PDF (og limt tekst) med Claude Haiku 5.5 | `anthropic`, `pypdf` | (bruker `imports`) | stor | bygget 2026-12-27, ikke prøvd mot API-et ennå |
 | 3 | Word (.docx), også tabeller | docxreader (`--extra word`) | – | middels | ikke startet |
 | 4 | Andre filer, nettsider og utklippstavlen | – | – | middels | ikke startet |
 | 5 | Innboks, kommandolinje og Snarveier | – | migrering 5 | middels | ikke startet |

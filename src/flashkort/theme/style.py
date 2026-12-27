@@ -170,6 +170,20 @@ QHeaderView::section {
     padding: 0px 9px;
 }
 
+/* --- «Les inn»: den valgte PDF-en som en papirlapp, og fremdriften --- */
+QLabel#pdfInfo {
+    $nine_field_normal
+    color: $ink;
+}
+QProgressBar {
+    $nine_field_normal
+    min-height: 27px;
+}
+QProgressBar::chunk {
+    background-color: $brass_mid;
+    border-right: 3px solid $brass_outline;
+}
+
 /* --- Avkrysningsbokser (i tabeller og ellers) --- */
 QTableView::indicator, QCheckBox::indicator {
     width: 27px;

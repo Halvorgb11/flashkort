@@ -14,6 +14,15 @@ uv run flashkort
 4. Etter runden kan du øve på **de du bommet på** (B). Fra listen kan du når som helst øve på kortene som er merket **kunne ikke**.
 5. Med **Rediger** kan du endre navn på kortstokken, rette eller slette kort, eller slette hele stokken.
 6. Med **Les inn …** lager du mange kort på én gang. Lim inn en liste, for eksempel «hund – perro» på hver linje, CSV, en Anki-eksport eller `Q:` / `A:`. Se så over forslagene og legg dem i en kortstokk, eller i en ny. Kort som finnes fra før, er krysset bort.
+7. Velg eller dra inn en **PDF** i «Les inn», så lager Claude kortforslag. Det samme gjelder notater du limer inn, hvis du velger «Lag kort med: Claude». Du ser et anslag over kostnaden før noe sendes. Med Claude Haiku 5.5 koster en vanlig PDF noen øre.
+
+### API-nøkkel til Claude
+
+PDF og kortforslag krever en API-nøkkel fra [console.anthropic.com](https://console.anthropic.com). Legg den i macOS-nøkkelringen ved å skrive dette i Terminal. Du blir spurt om nøkkelen, så den ikke havner i historikken.
+
+```sh
+security add-generic-password -s flashkort -a anthropic-api-key -w
+```
 
 Øverst ser du streak (dager på rad du har øvd), lengste streak, kort øvd, kort laget og kort i samlingen.
 

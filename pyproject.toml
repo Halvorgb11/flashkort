@@ -5,6 +5,8 @@ description = "Privat flashkort-app med Qt-grensesnitt"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=2.25.0",
+    "pypdf>=7.4.2",
     "pyside6-essentials>=6.12.1",
 ]
 
