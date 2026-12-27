@@ -61,6 +61,7 @@ Slik virker det:
 ## Mappestruktur
 - `CLAUDE.md`: denne filen, prosjektkontekst for Claude.
 - `README.md`: kort brukerveiledning.
+- `ROADMAP.md`: plan for å lese inn informasjon (tekst, filer, nettsider) og lage kort, i seks faser. Følg den når vi bygger denne funksjonen, og oppdater den når en fase er ferdig eller planen endres.
 - `pyproject.toml` / `uv.lock` / `.python-version`: Python-prosjektet. Kommandoen `flashkort` peker på `flashkort.app:main`.
 - `src/flashkort/`
   - `app.py`: oppstart (`main`, `default_db_path`). Lager `QApplication`, åpner databasen og viser hovedvinduet.
@@ -172,4 +173,5 @@ Slik virker det:
 ## Åpne spørsmål
 - Utseende videre? Mulige neste steg: animasjon når kortet snus, lyd (krever `pyside6-addons` eller `afplay`), flere gjenstander på pulten, eller et eget appikon.
 - GitHub? I så fall som **privat** repo.
-- Neste funksjoner? Kandidater: statistikk per kortstokk eller over tid (graf), flytte kort mellom stokker, slette kort midt i øvingen, repetisjonsalgoritme (SM-2/FSRS) basert på `reviews`, import fra CSV.
+- **Innlesing (2026-12-27):** roadmapen ligger i `ROADMAP.md`, men ingenting er bygget. Seks beslutninger nederst i roadmapen venter på brukeren: hvilke kilder først, om tekst skal sendes til Claude, modell, gjennomgang, gjenbruk av docxreader og duplikater.
+- Andre funksjoner? Kandidater: statistikk per kortstokk eller over tid (graf), flytte kort mellom stokker, slette kort midt i øvingen og repetisjonsalgoritme (SM-2/FSRS) basert på `reviews`. (Import fra CSV er med i roadmapen.)
