@@ -10,20 +10,31 @@ Tastatur: Mellomrom = vis svar (og «Øv igjen» til slutt), ← = kunne ikke,
 Esc = tilbake til kortstokkene.
 Køen av kort og tellingen styres av `StudySession`. Hvert svar lagres med
 `Storage.record_answer`, som også setter og fjerner «kunne ikke»-merket.
+
+Kortet er et pergamentark (`QFrame#card`) med bøker og blekkhus ved siden av.
+Den røde knappen er alltid det Mellomrom eller → gjør.
 """
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from flashkort import theme
 from flashkort.edit_card_dialog import EditCardDialog
 from flashkort.session import StudySession
 from flashkort.storage import Card, Storage
 
-QUESTION_HINT = "Mellomrom: vis svar   ·   R: rediger kortet   ·   Esc: tilbake"
-ANSWER_HINT = "←: kunne ikke   ·   →: kunne   ·   R: rediger kortet   ·   Esc: tilbake"
-FINISHED_HINT = "Mellomrom: øv igjen   ·   Esc: tilbake"
-FINISHED_WITH_MISSED_HINT = "Mellomrom: øv igjen   ·   B: øv på de du bommet på   ·   Esc: tilbake"
+
+def _hint(*parts: str) -> str:
+    """Hjelpeteksten er rik tekst (HTML), så pilene kan være bilder: pikselfonten har ikke ← og →."""
+    return "&nbsp;&nbsp;·&nbsp;&nbsp;".join(parts)
+
+
+QUESTION_HINT = _hint("Mellomrom: vis svar", "R: rediger kortet", "Esc: tilbake")
+ANSWER_HINT = _hint(f"{theme.inline_image('key_left')} kunne ikke", f"{theme.inline_image('key_right')} kunne",
+                    "R: rediger kortet", "Esc: tilbake")
+FINISHED_HINT = _hint("Mellomrom: øv igjen", "Esc: tilbake")
+FINISHED_WITH_MISSED_HINT = _hint("Mellomrom: øv igjen", "B: øv på de du bommet på", "Esc: tilbake")
 
 
 class StudyView(QWidget):
@@ -39,20 +50,31 @@ class StudyView(QWidget):
         self.showing_answer = False
 
         self.deck_label = QLabel()
-        self.deck_label.setStyleSheet("font-weight: bold;")
+        self.deck_label.setObjectName("deckTitle")
         self.progress_label = QLabel()
+        self.progress_label.setObjectName("progress")
 
         self.repeat_label = QLabel("Dette kortet bommet du på tidligere i runden")
-        self.repeat_label.setStyleSheet("color: gray;")
+        self.repeat_label.setObjectName("repeat")
         self.repeat_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         # Behold plassen når merknaden er skjult, så kortteksten ikke hopper opp og ned.
         policy = self.repeat_label.sizePolicy()
         policy.setRetainSizeWhenHidden(True)
         self.repeat_label.setSizePolicy(policy)
-        self.front_label = self._card_label(font_size=24)
-        self.back_label = self._card_label(font_size=20)
-        line = QFrame()
-        line.setFrameShape(QFrame.Shape.HLine)
+        self.front_label = self._card_label("front")
+        self.back_label = self._card_label("back")
+        divider = QFrame()  # stiplet blekkstrek mellom forside og svar
+        divider.setObjectName("divider")
+        divider.setFixedHeight(theme.art.SCALE)  # én kunstpiksel høy
+
+        # Kortet: et pergamentark med forside, strek og svar.
+        self.card = QFrame()
+        self.card.setObjectName("card")
+        card_layout = QVBoxLayout(self.card)
+        card_layout.addWidget(self.repeat_label)
+        card_layout.addWidget(self.front_label, stretch=1)
+        card_layout.addWidget(divider)
+        card_layout.addWidget(self.back_label, stretch=1)
 
         back_button = QPushButton("Tilbake til kortstokker")
         back_button.clicked.connect(self.finished)
@@ -61,14 +83,21 @@ class StudyView(QWidget):
         self.edit_button.clicked.connect(self.edit_current_card)
         self.show_answer_button = QPushButton("Vis svar")
         self.show_answer_button.clicked.connect(self.show_answer)
-        self.missed_button = QPushButton("✗  Kunne ikke")
+        # Pikselfonten har ikke ✓ og ✗, så de er ikoner. Mellomrommet skiller ikon og tekst.
+        self.missed_button = QPushButton(" Kunne ikke")
+        self.missed_button.setIcon(theme.icon("cross"))
+        self.missed_button.setIconSize(theme.size_of("cross"))
         self.missed_button.clicked.connect(lambda: self.answer(knew=False))
-        self.knew_button = QPushButton("✓  Kunne")
+        self.knew_button = QPushButton(" Kunne")
+        self.knew_button.setIcon(theme.icon("check"))
+        self.knew_button.setIconSize(theme.size_of("check"))
         self.knew_button.clicked.connect(lambda: self.answer(knew=True))
         self.practice_missed_button = QPushButton()  # teksten settes i show_finished
         self.practice_missed_button.clicked.connect(self.practice_missed)
         self.again_button = QPushButton("Øv igjen")
         self.again_button.clicked.connect(self.restart)
+        for button in (self.show_answer_button, self.knew_button, self.again_button):
+            button.setProperty("primary", True)  # rød lakk
         self.state_buttons = [self.show_answer_button, self.missed_button, self.knew_button,
                               self.practice_missed_button, self.again_button]
         # Knappene skal ikke kunne få fokus. Ellers ville Mellomrom «trykke» på
@@ -85,7 +114,8 @@ class StudyView(QWidget):
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.finished.emit)
 
         self.hint_label = QLabel()
-        self.hint_label.setStyleSheet("color: gray;")
+        self.hint_label.setObjectName("hint")
+        self.hint_label.setTextFormat(Qt.TextFormat.RichText)
 
         top = QHBoxLayout()
         top.addWidget(self.deck_label)
@@ -102,22 +132,29 @@ class StudyView(QWidget):
         # Hjelpeteksten får egen linje nederst, ellers blir knappelinjen bredere enn vinduet.
         self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        # Pulten: bøker til venstre for kortet og blekkhus til høyre, nederst.
+        desk = QHBoxLayout()
+        desk.addWidget(theme.PixelArt("books"), 0, Qt.AlignmentFlag.AlignBottom)
+        desk.addWidget(self.card, stretch=1)
+        desk.addWidget(theme.PixelArt("inkwell"), 0, Qt.AlignmentFlag.AlignBottom)
+
         layout = QVBoxLayout(self)
         layout.addLayout(top)
-        layout.addWidget(self.repeat_label)
-        layout.addWidget(self.front_label, stretch=1)
-        layout.addWidget(line)
-        layout.addWidget(self.back_label, stretch=1)
+        layout.addLayout(desk, stretch=1)
         layout.addLayout(bottom)
         layout.addWidget(self.hint_label)
 
+        # Ingen runde ennå: skjul alle tilstandsknappene. Ellers ville alle sju stått
+        # synlige på én linje til første runde, og gjort vinduet unødvendig bredt.
+        self._show_buttons()
+
     @staticmethod
-    def _card_label(font_size: int) -> QLabel:
+    def _card_label(name: str) -> QLabel:
         label = QLabel()
+        label.setObjectName(name)  # stilarket gir forsiden og svaret hver sin størrelse og farge
         label.setTextFormat(Qt.TextFormat.PlainText)  # vis teksten som den er, også tegn som < og &
         label.setWordWrap(True)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setStyleSheet(f"font-size: {font_size}pt;")
         return label
 
     def _show_buttons(self, *visible: QPushButton) -> None:

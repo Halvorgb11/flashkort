@@ -2,6 +2,9 @@
 
 Vinduet har to «sider» i en QStackedWidget (bare én vises om gangen):
 kortstokklisten og øvingsvisningen (`StudyView`).
+
+Utseendet styres av temaet (`flashkort/theme/`). Her settes bare objektnavn
+og egenskaper som stilarket kjenner igjen, pluss gjenstandene på pulten.
 """
 
 from PySide6.QtCore import Qt
@@ -11,14 +14,13 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
-    QMessageBox,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from flashkort import dialogs
+from flashkort import dialogs, theme
 from flashkort.add_card_dialog import AddCardDialog
 from flashkort.deck_editor_dialog import DeckEditorDialog
 from flashkort.stats import collect
@@ -32,7 +34,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.storage = storage
         self.setWindowTitle("Flashkort")
-        self.resize(720, 520)
+        self.resize(1100, 740)
 
         # --- Side 1: statistikk og kortstokklisten ---
         self.stats_bar = StatsBar()
@@ -54,6 +56,7 @@ class MainWindow(QMainWindow):
         self.study_missed_button.setToolTip("Øv bare på kortene du svarte «Kunne ikke» på sist du øvde på dem")
         self.study_missed_button.clicked.connect(lambda: self.study_selected_deck(only_missed=True))
         self.study_button = QPushButton("Øv")
+        self.study_button.setProperty("primary", True)  # rød lakk: hovedvalget
         self.study_button.clicked.connect(lambda: self.study_selected_deck())  # clicked sender med True/False
 
         buttons = QHBoxLayout()
@@ -64,12 +67,24 @@ class MainWindow(QMainWindow):
         buttons.addWidget(self.study_missed_button)
         buttons.addWidget(self.study_button)
 
+        heading = QLabel("Kortstokker")
+        heading.setObjectName("heading")
+
+        # Lyset og bokstabelen står på pulten til høyre for listen, nederst.
+        props = QVBoxLayout()
+        props.addStretch()
+        props.addWidget(theme.PixelArt("candle"), 0, Qt.AlignmentFlag.AlignHCenter)
+        props.addWidget(theme.PixelArt("books"), 0, Qt.AlignmentFlag.AlignHCenter)
+        desk = QHBoxLayout()
+        desk.addWidget(self.deck_list, stretch=1)
+        desk.addLayout(props)
+
         deck_page = QWidget()
         layout = QVBoxLayout(deck_page)
         layout.addWidget(self.stats_bar)
-        layout.addWidget(QLabel("<b>Kortstokker</b>"))
+        layout.addWidget(heading)
         layout.addWidget(self.empty_hint)
-        layout.addWidget(self.deck_list)
+        layout.addLayout(desk, stretch=1)
         layout.addLayout(buttons)
 
         # --- Side 2: øving ---
@@ -136,7 +151,7 @@ class MainWindow(QMainWindow):
         try:
             deck = self.storage.create_deck(name)
         except ValueError as error:  # tomt navn eller navnet er tatt
-            QMessageBox.warning(self, "Kunne ikke lage kortstokken", str(error))
+            dialogs.warn(self, "Kunne ikke lage kortstokken", str(error))
             return
         self.refresh_decks(select_id=deck.id)
         self.add_cards()  # en ny stokk er tom, så gå rett til å legge inn kort
@@ -165,7 +180,7 @@ class MainWindow(QMainWindow):
             return
         cards = self.storage.cards(deck.id, only_missed=only_missed)
         if not cards:
-            QMessageBox.information(
+            dialogs.inform(
                 self, "Kortstokken er tom", f"«{deck.name}» har ingen kort ennå. Legg til noen først."
             )
             return

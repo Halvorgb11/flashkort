@@ -1,13 +1,8 @@
 """Røyktester for grensesnittet: klikker seg gjennom appen uten å vise vinduer."""
 
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # ingen vinduer på skjermen; må settes før Qt starter
-
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
 
 from flashkort import dialogs
 from flashkort.add_card_dialog import AddCardDialog
@@ -15,11 +10,6 @@ from flashkort.deck_editor_dialog import DeckEditorDialog
 from flashkort.edit_card_dialog import EditCardDialog
 from flashkort.main_window import MainWindow
 from flashkort.storage import Storage
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture
@@ -125,7 +115,7 @@ def test_space_on_the_deck_list_does_not_drive_the_hidden_study_view(window):
 
 @pytest.fixture
 def answer_dialogs(monkeypatch):
-    """Erstatter spørsmålsboksene (`dialogs.ask` og `QMessageBox.warning`) med et
+    """Erstatter spørsmålsboksene (`dialogs.ask` og `dialogs.warn`) med et
     fast svar, og husker titlene. Bruk: `answer_dialogs.reply = False` for «nei»."""
 
     class Answers:
@@ -140,7 +130,7 @@ def answer_dialogs(monkeypatch):
         return answers.reply
 
     monkeypatch.setattr(dialogs, "ask", fake_ask)
-    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: answers.asked.append(title))
+    monkeypatch.setattr(dialogs, "warn", lambda parent, title, text: answers.asked.append(title))
     return answers
 
 
@@ -173,7 +163,7 @@ def test_edit_and_save_card(window, spansk, answer_dialogs):
     assert dialog.has_unsaved_changes()
     assert dialog.save_card()
     assert not dialog.has_unsaved_changes()
-    assert table_rows(dialog)[1] == ("katt", "el gato ↵ (hankjønn)")
+    assert table_rows(dialog)[1] == ("katt", "el gato ¶ (hankjønn)")
     assert window.storage.cards(spansk.id)[1].back == "el gato\n(hankjønn)"
     assert answer_dialogs.asked == []  # ingen spørsmål underveis
 
@@ -405,6 +395,7 @@ def test_stats_bar_updates_after_round(window, spansk):
     assert bar.longest.text() == "1 dag"
     assert bar.practiced.text() == "3"  # hund telles én gang, selv om den kom igjen
     assert bar.streak_caption.text() == "Streak"
+    assert not bar.streak_caption.property("warning")  # vanlig farge
 
 
 def test_stats_bar_warns_when_streak_is_at_risk(window, spansk):
@@ -416,3 +407,4 @@ def test_stats_bar_warns_when_streak_is_at_risk(window, spansk):
     window.refresh_decks()
     assert window.stats_bar.streak.text() == "1 dag"
     assert window.stats_bar.streak_caption.text() == "Streak · øv i dag!"
+    assert window.stats_bar.streak_caption.property("warning")  # stilarket gir den varselfarge

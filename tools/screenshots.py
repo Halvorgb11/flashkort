@@ -1,0 +1,142 @@
+"""Skjermbilder av appen med eksempeldata, uten synlige vinduer. Nyttig når du
+justerer temaet: du ser alle skjermene og dialogene på én gang.
+
+    uv run python tools/screenshots.py            # vanlig skjerm
+    uv run python tools/screenshots.py --retina   # Retina (dobbel oppløsning)
+
+Bildene havner i build/skjermbilder/vanlig/ eller .../retina/ (holdes utenfor git).
+Den ekte databasen røres ikke.
+
+Med QT_QPA_PLATFORM=cocoa foran kommandoen tegnes vinduene på den ekte skjermen
+(de blinker forbi), med macOS sin egen tekstmotor.
+"""
+
+import os
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+RETINA = "--retina" in sys.argv
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if RETINA:
+    os.environ["QT_SCALE_FACTOR"] = "2"  # må settes før Qt starter
+
+from PySide6.QtCore import QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QWidget
+
+from flashkort import dialogs, theme
+from flashkort.add_card_dialog import AddCardDialog
+from flashkort.deck_editor_dialog import DeckEditorDialog
+from flashkort.edit_card_dialog import EditCardDialog
+from flashkort.main_window import MainWindow
+from flashkort.storage import Storage
+
+BUILD = Path(__file__).resolve().parent.parent / "build" / "skjermbilder"
+OUT = BUILD  # settes i main() når vi vet hva slags skjerm det er
+
+BOTANY = [("Løvetann", "Taraxacum officinale"), ("Blåbær", "Vaccinium myrtillus"), ("Gran", "Picea abies"),
+          ("Furu", "Pinus sylvestris"), ("Bjørk", "Betula pubescens"), ("Hvitveis", "Anemone nemorosa"),
+          ("Rogn", "Sorbus aucuparia"), ("Tyttebær", "Vaccinium vitis-idaea"), ("Liljekonvall", "Convallaria majalis"),
+          ("Reinrose", "Dryas octopetala"), ("Røsslyng", "Calluna vulgaris"), ("Prestekrage", "Leucanthemum vulgare"),
+          ("Ørevier", "Salix aurita"), ("Kvitkløver", "Trifolium repens")]
+
+
+def demo_storage() -> Storage:
+    """Fire kortstokker, en streak på 5 dager (lengste 12) og noen «kunne ikke»-kort."""
+    s = Storage(":memory:")
+    botany = s.create_deck("Botanikk – latinske navn")
+    cards = [s.add_card(botany.id, f, b) for f, b in BOTANY]
+    s.add_card(botany.id, "Gullris", "Solidago virgaurea\n(kurvplantefamilien)")
+    elements = s.create_deck("Grunnstoffer")
+    element_cards = [s.add_card(elements.id, f"Grunnstoff {i}", f"Symbol {i}") for i in range(24)]
+    spansk = s.create_deck("Spansk")
+    spansk_cards = [s.add_card(spansk.id, f"ord {i}", f"palabra {i}") for i in range(40)]
+    stars = s.create_deck("Stjernebilder")
+    for i in range(8):
+        s.add_card(stars.id, f"stjernebilde {i}", f"constelación {i}")
+    now = datetime.now()
+    for days_ago in [*range(0, 5), *range(9, 21)]:
+        for c in element_cards[:12]:
+            s.record_answer(c.id, knew=True, first_in_round=True, when=now - timedelta(days=days_ago, hours=1))
+    for c in cards[3:6] + spansk_cards[:5]:
+        s.record_answer(c.id, knew=False, first_in_round=True, when=now)
+    return s
+
+
+def shoot(widget: QWidget, name: str) -> None:
+    widget.show()
+    QApplication.processEvents()
+    widget.grab().save(str(OUT / f"{name}.png"))
+
+
+def main() -> None:
+    global OUT
+    app = QApplication([])
+    theme.apply(app)
+    OUT = BUILD / ("retina" if app.devicePixelRatio() > 1 else "vanlig")
+    OUT.mkdir(parents=True, exist_ok=True)
+    storage = demo_storage()
+    window = MainWindow(storage)
+    window.show()
+    window.activateWindow()
+    QTest.qWaitForWindowActive(window)
+    botany = next(d for d in storage.decks() if d.name.startswith("Botanikk"))
+    window.refresh_decks(select_id=botany.id)
+    shoot(window, "1_hovedvindu")
+
+    # Øvingen: alltid samme kort, så bildene kan sammenlignes
+    window.study_selected_deck()
+    view = window.study_view
+    while view.session.current.front != "Løvetann":
+        view.session._queue.rotate(-1)
+    view.session.known = 5
+    view.show_question()
+    shoot(window, "2_sporsmal")
+    view.show_answer()
+    shoot(window, "3_svar")
+    view.session._missed_ids.add(view.session.current.id)  # «bommet tidligere i runden»
+    view.show_question()
+    shoot(window, "4_bommet_for")
+    view.session._queue.clear()
+    view.session.known = view.session.total
+    view.show_question()
+    shoot(window, "5_ferdig")
+
+    add = AddCardDialog(storage, storage.decks(), botany.id, parent=window)
+    add.front_edit.setPlainText("Hestehov")
+    add.status.setText("Lagt til i «Botanikk – latinske navn» (16 kort).")
+    shoot(add, "6_legg_til_kort")
+    add.close()
+
+    card = storage.cards(botany.id)[0]
+    edit = EditCardDialog(storage, card, parent=window)
+    shoot(edit, "7_rediger_kort")
+    edit.close()
+
+    editor = DeckEditorDialog(storage, botany, parent=window)
+    shoot(editor, "8_rediger_kortstokk")
+    editor._card = None  # ikke spør om å lagre når den lukkes
+    editor.close()
+
+    box = dialogs._box(window, "Slett kort", "Vil du slette kortet «Løvetann»?", "seal_question")
+    box.setDefaultButton(box.addButton("Avbryt", QMessageBox.ButtonRole.RejectRole))
+    box.addButton("Slett", QMessageBox.ButtonRole.AcceptRole)
+    shoot(box, "9_sporsmalsboks")
+    box.close()
+
+    ask = QInputDialog(window)
+    ask.setWindowTitle("Ny kortstokk")
+    ask.setLabelText("Navn på kortstokken:")
+    ask.setOkButtonText("Lag kortstokk")
+    ask.setCancelButtonText("Avbryt")
+    ask.setTextValue("Fugler")
+    shoot(ask, "10_ny_kortstokk")
+    ask.close()
+
+    QTimer.singleShot(0, app.quit)
+    print(f"Ferdig: {OUT}")
+
+
+if __name__ == "__main__":
+    main()

@@ -5,12 +5,12 @@ from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
     QHBoxLayout,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
 )
 
+from flashkort import dialogs
 from flashkort.storage import Card, Storage
 
 
@@ -20,7 +20,7 @@ class EditCardDialog(QDialog):
         self.storage = storage
         self.card = card  # byttes ut med det lagrede kortet når du trykker «Lagre»
         self.setWindowTitle("Rediger kort")
-        self.resize(480, 320)
+        self.resize(760, 520)
 
         self.front_edit = self._text_field(card.front)
         self.back_edit = self._text_field(card.back)
@@ -31,6 +31,7 @@ class EditCardDialog(QDialog):
         cancel_button = QPushButton("Avbryt")
         cancel_button.clicked.connect(self.reject)
         save_button = QPushButton("Lagre")
+        save_button.setProperty("primary", True)  # rød lakk: hovedvalget
         save_button.setShortcut(QKeySequence("Ctrl+Return"))  # Cmd+Enter på Mac
         save_button.setToolTip("Cmd+Enter")
         save_button.clicked.connect(self.save)
@@ -60,6 +61,6 @@ class EditCardDialog(QDialog):
                 self.card.id, self.front_edit.toPlainText(), self.back_edit.toPlainText()
             )
         except ValueError as error:  # f.eks. tom forside: dialogen blir stående åpen
-            QMessageBox.warning(self, "Kunne ikke lagre kortet", str(error))
+            dialogs.warn(self, "Kunne ikke lagre kortet", str(error))
             return
         self.accept()

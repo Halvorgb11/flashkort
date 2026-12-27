@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QTableWidget,
@@ -30,7 +29,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from flashkort import dialogs
+from flashkort import dialogs, theme
 from flashkort.storage import Card, Deck, Storage
 
 
@@ -41,7 +40,7 @@ class DeckEditorDialog(QDialog):
         self.deck = deck
         self.deck_deleted = False  # hovedvinduet leser denne etterpå
         self._card: Card | None = None  # kortet som vises i redigeringsfeltene
-        self.resize(640, 560)
+        self.resize(960, 760)
         self._update_title()
 
         # --- Navn på kortstokken ---
@@ -63,6 +62,10 @@ class DeckEditorDialog(QDialog):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)  # redigering skjer i feltene under
         self.table.currentCellChanged.connect(self._on_current_row_changed)
+        # Radhøyden regnes ikke ut fra fonten i stilarket av seg selv, så pikselfonten
+        # ville blitt kuttet. ensurePolished() leser stilarket, så fontMetrics() stemmer.
+        self.table.ensurePolished()
+        self.table.verticalHeader().setDefaultSectionSize(self.table.fontMetrics().height() + 2 * theme.art.SCALE)
 
         # --- Valgt kort ---
         self.front_edit = self._text_field()
@@ -70,6 +73,7 @@ class DeckEditorDialog(QDialog):
         self.delete_card_button = QPushButton("Slett kort")
         self.delete_card_button.clicked.connect(self.delete_card)
         self.save_button = QPushButton("Lagre endringer")
+        self.save_button.setProperty("primary", True)  # rød lakk: hovedvalget
         self.save_button.setShortcut(QKeySequence("Ctrl+Return"))  # Cmd+Enter på Mac, som i «Legg til kort»
         self.save_button.setToolTip("Cmd+Enter")
         self.save_button.clicked.connect(self.save_card)
@@ -134,7 +138,7 @@ class DeckEditorDialog(QDialog):
 
     def _set_row(self, row: int, card: Card) -> None:
         for column, text in enumerate([card.front, card.back]):
-            item = QTableWidgetItem(text.replace("\n", " ↵ "))  # vis linjeskift på én linje
+            item = QTableWidgetItem(text.replace("\n", " ¶ "))  # linjeskift på én linje (pikselfonten har ikke ↵)
             item.setData(Qt.ItemDataRole.UserRole, card)  # husk hele kortet på raden
             self.table.setItem(row, column, item)
 
@@ -186,7 +190,7 @@ class DeckEditorDialog(QDialog):
                 self._card.id, self.front_edit.toPlainText(), self.back_edit.toPlainText()
             )
         except ValueError as error:  # f.eks. tom forside
-            QMessageBox.warning(self, "Kunne ikke lagre kortet", str(error))
+            dialogs.warn(self, "Kunne ikke lagre kortet", str(error))
             return False
         self._set_row(self._row_of(card.id), card)
         self._card = card
@@ -219,7 +223,7 @@ class DeckEditorDialog(QDialog):
         try:
             self.storage.rename_deck(self.deck.id, name)
         except ValueError as error:  # tomt navn eller navnet er tatt
-            QMessageBox.warning(self, "Kunne ikke endre navnet", str(error))
+            dialogs.warn(self, "Kunne ikke endre navnet", str(error))
             self.name_edit.setText(self.deck.name)
             return
         self.deck = replace(self.deck, name=name)  # kopi med nytt navn, resten likt

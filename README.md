@@ -18,6 +18,25 @@ uv run flashkort
 
 Kortene lagres i `~/Library/Application Support/flashkort/flashkort.db`.
 
+## Utseende
+
+Appen har en varm 8-bit-stil, temaet «Studerkammeret». Kortene er pergamentark på en pult i valnøtt, med messingknapper, pikselfonter og et lys, bøker og et blekkhus på pulten. Den røde knappen er alltid hovedvalget, altså det Mellomrom eller → gjør.
+
+Fargene og målene står i `src/flashkort/theme/art.py`, og stilarket i `theme/style.py`. Har du endret tegningene eller fargene, tegner du grafikken på nytt slik:
+
+```sh
+uv run python tools/draw_theme.py
+```
+
+Skjermbilder av alle skjermene og dialogene, med eksempeldata (havner i `build/skjermbilder/`):
+
+```sh
+uv run python tools/screenshots.py            # vanlig skjerm
+uv run python tools/screenshots.py --retina   # Retina
+```
+
+Fontene Micro 5 og Jacquarda Bastarda 9 er fra Google Fonts, under SIL Open Font License (se `theme/fonts/`).
+
 ## Tester
 
 ```sh

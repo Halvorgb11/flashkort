@@ -3,7 +3,7 @@
 ## Om prosjektet
 Privat flashkort-app som kjører lokalt på Mac-en. Python med Qt-grensesnitt. Bare til eget bruk: ingen sky, ingen brukerkontoer, alle data lagres lokalt.
 
-**Status (2026-12-14):** du kan lage, redigere og slette kortstokker og kort, og øve med «Kunne / Kunne ikke». Du kan også øve bare på kortene du bommet på, rette kort midt i en runde og se statistikk (streak, kort øvd, kort laget). 77 tester går gjennom.
+**Status (2026-12-27):** du kan lage, redigere og slette kortstokker og kort, og øve med «Kunne / Kunne ikke». Du kan også øve bare på kortene du bommet på, rette kort midt i en runde og se statistikk (streak, kort øvd, kort laget). Appen har et pikselert tema, «Studerkammeret». 84 tester går gjennom.
 
 ## Arbeidsregler for Claude
 - **Hold denne filen oppdatert.** Når noe viktig bestemmes eller endres (formål, funksjoner, stack, mappestruktur, kommandoer, konvensjoner, kjente fallgruver), oppdater relevant seksjon her i samme arbeidsøkt.
@@ -17,6 +17,7 @@ Privat flashkort-app som kjører lokalt på Mac-en. Python med Qt-grensesnitt. B
 ## Teknologi / stack
 - Python 3.12, prosjekt og avhengigheter styres med `uv` (`pyproject.toml` + `uv.lock`). Systemets `python3` er 3.9 og brukes ikke.
 - `pyside6-essentials` (6.12): Qt for Python. Bare grunnmodulene (QtCore, QtGui, QtWidgets, QtTest), mye mindre enn hele `pyside6`. Importeres som `PySide6`.
+- Utseendet: Qt Widgets med stilark (QSS) og stilen Fusion, pikselgrafikk som PNG og to pikselfonter fra Google Fonts (SIL Open Font License, lisensene ligger ved siden av fontene).
 - SQLite via `sqlite3` i standardbiblioteket.
 - `pytest` (dev) for tester.
 
@@ -48,6 +49,13 @@ Slik virker det:
   - «Øv på kunne ikke» i hovedvinduet bruker merket, som lagres mellom øktene.
   - «Øv på de du bommet på» på slutten av en runde gjelder bare runden som nettopp ble ferdig.
 - **Rediger** (én dialog per kortstokk): endre navn på stokken, tabell med alle kortene, og redigeringsfelt for kortet som er valgt. Der kan du lagre endringer (Cmd+Enter) og slette kortet. Nederst er «Slett kortstokk…», som også sletter alle kortene i stokken. Sletting må alltid bekreftes, og «Avbryt» er standardvalget. Bytter du kort eller lukker dialogen med ulagrede endringer, spør den om endringene skal lagres.
+- **Utseende** (tema A, «Studerkammeret», valgt 2026-12-27): en varm 8-bit-stil.
+  - Pult i valnøtt med pergamentark. Statistikken, hver kortstokk og kortet i øvingen er ark, og den valgte stokken har et rødt bokmerke.
+  - Knappene er messingplater med nagler. Den røde lakkplaten er hovedvalget, alltid det Mellomrom eller → gjør: «Øv», «Vis svar», «Kunne», «Øv igjen», og «Legg til» / «Lagre» i dialogene. Knappen med fokus eller standardvalget har lys kant.
+  - Tekstfelt er nedsenkede papirlapper, og rullefeltene har messinghåndtak.
+  - På pulten står et lys og bøker (hovedvinduet), og bøker og et blekkhus med fjærpenn (øvingen).
+  - Spørsmålsboksene viser et lakksegl med «?» eller «!» i stedet for systemikonene.
+  - Fontene er Micro 5 for all tekst og Jacquarda Bastarda 9 (pikselert gammel håndskrift) for overskrifter.
 - Ikke laget ennå: flytte kort til en annen stokk, slette kort midt i en runde, søk, statistikk per kortstokk, og repetisjon over flere dager (SM-2/FSRS).
 
 ## Mappestruktur
@@ -69,22 +77,34 @@ Slik virker det:
   - `add_card_dialog.py`: `AddCardDialog`.
   - `edit_card_dialog.py`: `EditCardDialog`, for å rette ett kort (brukes midt i øvingen). `dialog.card` er det lagrede kortet etter «Lagre».
   - `deck_editor_dialog.py`: `DeckEditorDialog`, der du endrer navn, redigerer og sletter kort og sletter stokken. `deck_deleted` forteller hovedvinduet om stokken ble slettet.
-  - `dialogs.py`: spørsmålsbokser med norske knapper: `ask`, `confirm_delete` og `ask_text`.
+  - `dialogs.py`: spørsmålsbokser med norske knapper og lakksegl: `ask`, `confirm_delete`, `warn`, `inform` og `ask_text`. Bruk `dialogs.warn` / `dialogs.inform`, ikke `QMessageBox.warning` / `information`.
+  - `theme/`: utseendet.
+    - `__init__.py`:
+      - `apply(app)` legger på stilen Fusion, fontene, paletten og stilarket.
+      - `PixelArt("candle")` er en widget som viser en gjenstand, alltid skarp.
+      - `icon`, `pixmap`, `size_of` og `inline_image` (bilde i rik tekst) gir bildene.
+    - `art.py`: farger, fonter og mål (`SCALE`, `SLICE`, `FONT_SIZE`). Uten Qt. Brukes både av stilarket og av tegneskriptet.
+    - `style.py`: stilarket som `string.Template`. `$size_*` er skriftstørrelser, og `$nine_<bilde>` er en ferdig `border-image` (se `nine_slice`). Widgetene finnes igjen på objektnavn (`QLabel#front`) og egenskaper (`QPushButton[primary="true"]`).
+    - `assets/`: pikselgrafikken. Tegnes av `tools/draw_theme.py`, og hvert bilde finnes som `navn.png` og `navn@2x.png`. Endre aldri bildene for hånd uten å endre tegneskriptet, ellers forsvinner endringen neste gang skriptet kjøres.
+    - `fonts/`: Micro 5 og Jacquarda Bastarda 9, med lisensene.
   - `__init__.py`: bare en docstring. Importerer ikke Qt, så tester av lagringen slipper å laste Qt.
+- `tools/`:
+  - `draw_theme.py`: tegner all pikselgrafikken (tre, pergament, knapper, felt, rullefelt, ikoner, segl, gjenstander) i kunstpiksler, og lagrer den forstørret 3 og 6 ganger uten utjevning. Faste frø, så resultatet blir likt hver gang.
+  - `screenshots.py`: skjermbilder av alle skjermene og dialogene med eksempeldata, lagret i `build/skjermbilder/`.
 - `tests/`:
+  - `conftest.py`: `qapp`-fixturen og `QT_QPA_PLATFORM=offscreen`.
   - `test_storage.py`, inkludert migreringer og oppgradering fra versjon 1.
   - `test_session.py`.
   - `test_stats.py`: streak-tilfeller og `collect`.
+  - `test_theme.py`: stilarket kan leses uten advarsler, alle bildene finnes, Retina-filene brukes riktig, og vinduet holder størrelsen. Fixturen `themed` legger temaet på og fjerner det etterpå. De andre GUI-testene kjører uten tema.
   - `test_gui.py`: klikker seg gjennom appen uten synlige vinduer. Fixturer:
-    - `answer_dialogs` bytter ut `dialogs.ask` og `QMessageBox.warning`.
+    - `answer_dialogs` bytter ut `dialogs.ask` og `dialogs.warn`.
     - `edit_dialog_answers` bytter ut `EditCardDialog.exec`.
     - `spansk` gir en stokk med tre kort.
     - `answer_all` svarer til runden er ferdig.
 - `.gitignore`: holder `.venv`, cache og `*.db` utenfor git.
-- `design/`: stilprøver for et pikselert utseende. Ikke en del av appen, og ikke committet ennå.
-  - `stilprover.py` legger temaene A, B og C på den ekte appen med eksempeldata, og lagrer skjermbilder i `design/stilprover/`: `oversikt.png`, og `<tema>_hovedvindu.png` og `<tema>_oving.png` per tema.
-  - All pikselgrafikk (tre, papir, knapper, gjenstander) tegnes i koden og forstørres med `SCALE` = 3.
-  - `design/fonts/`: pikselfonter fra Google Fonts, med lisensene som `OFL-*.txt` (SIL Open Font License).
+- `design/`: bilder av de tre stilprøvene (A, B og C) fra 2026-12-15, med en README. Skriptet og de andre fontene ligger i git-historikken (commit `adf8a04`).
+- `build/`: skjermbilder og annet som lages på nytt. Holdes utenfor git.
 
 ## Data
 - Databasen ligger i `~/Library/Application Support/flashkort/flashkort.db` (Qts `AppDataLocation`). Ta kopi av den filen for å sikkerhetskopiere kortene. (2026-12-14: filen fantes ikke ennå, så appen var ikke tatt i bruk.)
@@ -103,7 +123,8 @@ Slik virker det:
 ## Kommandoer
 - `uv run flashkort`: start appen.
 - `uv run pytest`: kjør tester.
-- `uv run python design/stilprover.py`: lag stilprøvene på nytt.
+- `uv run python tools/draw_theme.py`: tegn grafikken til temaet på nytt (etter endringer i tegningene eller i `theme/art.py`).
+- `uv run python tools/screenshots.py [--retina]`: skjermbilder til `build/skjermbilder/`. Med `QT_QPA_PLATFORM=cocoa` foran tegnes de på den ekte skjermen, med macOS sin tekstmotor.
 - `uv sync`: installer avhengigheter. `uv add <pakke>`: legg til en avhengighet.
 - Git: lokalt repo (opprettet 2026-12-14), branch `main`, ingen remote. Commit-e-posten i repoet er GitHubs noreply-adresse (`git config user.email`), som i `docxreader`. Ikke bruk den private e-posten. Én commit per ferdige funksjon, med melding på norsk.
 
@@ -120,13 +141,20 @@ Slik virker det:
 - Hold den nederste knappelinjen i `StudyView` smal. Blir den bredere enn vinduet, vokser hele vinduet. Hjelpeteksten har derfor egen linje.
 - Korttekst vises med `Qt.TextFormat.PlainText`, så tegn som `<` og `&` vises som de er og ikke tolkes som HTML.
 - `QFontDatabase.addApplicationFont` gir -1 (feil) med relativ sti. Bruk absolutt sti (`Path(...).resolve()`).
-- Pikselfontene har æøå, men ingen har ✓ eller ✗, og bare Press Start 2P har ← og →. Bruk pikselikoner eller `<` og `>`.
-- Font-erfaringer:
+- Pikselfontene er skarpe bare når én fontpiksel blir et helt antall punkter. I Micro 5 er en fontpiksel 1/11 av fontstørrelsen (bruk 22, 33, 44, 55 eller 66 px), og i Jacquarda Bastarda 9 er den 1/13 (39 px). Bruk aldri `font-weight: bold` på pikselfonter, for Qt lager da en utsmurt fetversjon.
+- Micro 5 mangler ✓ ✗ ← → ↵. Bruk pikselikonene (`check`, `cross`, `key_left`, `key_right`) og ¶ for linjeskift. «» finnes, men ser ut som << >>.
+- Font-erfaringer fra stilprøvene:
   - I Pixelify Sans ligner 5 en S, og fonten blir uskarp i mange størrelser.
   - I Press Start 2P og Silkscreen ligner Ø en 0.
   - Micro 5, Jersey 10 og VT323 er lettleste. Jacquarda Bastarda 9 og Jacquard 12 (gammel håndskrift i piksler) passer til overskrifter.
 - QSS `border-image` med `repeat` gjentar alt utenom hjørnene. Tilfeldige flekker i pikselgrafikken må derfor ligge i hjørnene, ellers blir de et prikkmønster.
-- Stiler skrevet rett på widgetene (`setStyleSheet` i koden, f.eks. grå tekst i `StatsBar` og `StudyView`) overstyrer stilarket for appen. Et tema må flytte dem til stilarket.
+- QSS `border-image` måler hjørnene i piksler i bildefilen, også når Qt selv henter `@2x`-filen på Retina. Da blir hjørnene halvparten så store, og naglene gjentas langs kanten. `style.nine_slice` velger derfor fil og mål selv ut fra skjermen. `background-image` og `image` (treet, streken, pila) virker med Qts egen `@2x`-henting.
+- `@` i en `url()` uten anførselstegn gir «Could not parse application stylesheet». Bruk `url("...")`.
+- `QIcon(fil)` tar bare med `@2x`-filen hvis appen startet på en Retina-skjerm. `theme.icon` legger derfor til begge filene selv.
+- Stiler skrevet rett på widgetene (`setStyleSheet` i koden) overstyrer stilarket for appen. Gi widgeten et objektnavn eller en egenskap, og skriv stilen i `theme/style.py`. Når en egenskap endres mens appen kjører (f.eks. `warning` på streak-teksten), må widgeten få `style().unpolish(w)` og `style().polish(w)`, ellers leses ikke stilarket på nytt.
+- Skjulte widgets teller ikke i et oppsett, men synlige gjør det, også før første runde. `StudyView` skjuler derfor tilstandsknappene i `__init__`. Ellers ville alle sju stått på én linje og gjort vinduet bredere enn 1100.
+- Radhøyden i `QTableWidget` følger ikke fonten i stilarket. `DeckEditorDialog` setter den selv etter `ensurePolished()`.
+- I `string.Template` må navnene være unike: `heading` var både en farge og en størrelse, og det ble `#f0c56apx`. Derfor brukes prefiksene `size_` og `nine_`.
 - Bruk `QT_QPA_PLATFORM=offscreen` for å kjøre Qt uten synlige vinduer (tester og skjermbilder). Meldingen «This plugin does not support propagateSizeHints()» er ufarlig.
 
 ## Beslutninger
@@ -136,13 +164,12 @@ Slik virker det:
 - 2026-12-14: Lokalt git-repo, ønsket av brukeren.
 - 2026-12-14: All redigering av en kortstokk samles i én dialog («Rediger»), i stedet for mange knapper i hovedvinduet.
 - 2026-12-14: «Kunne ikke»-merket bestemmes av første svar i runden (se Funksjoner). Alle svar lagres i `reviews`, også for senere repetisjonsalgoritme.
+- 2026-12-27: Brukeren valgte stilprøve A, «Studerkammeret» (se Funksjoner). Vi blir i Qt Widgets med QSS.
+- 2026-12-27: Grafikken tegnes av et skript og lagres som PNG i repoet, i stedet for å tegnes når appen starter. Appen starter da raskere, og bildene kan ses på og sammenlignes.
+- 2026-12-27: Én kunstpiksel er 3 × 3 punkter (`SCALE`), også i fontene der det går (brødtekst 33 px). Små tekster (forklaringer og hjelpetekst) har 2 × 2.
 - 2026-12-14: Statistikken er felles for alle kortstokker. «Antall kort totalt» ble tolket som både «Kort øvd» og «Kort i samlingen», så begge vises. Brukeren kan be om å fjerne den ene.
 
 ## Åpne spørsmål
-- **Utseende (2026-12-15):** brukeren vil ha en varm 8-bit-stil. Flashkortene skal være papirark på en pult i mørkt tre, med en rustikk, antikk og gammeldags forskerstemning, og alle knapper pikselert og i samme tema. Tre stilprøver er laget i `design/`, og brukeren har ikke valgt ennå:
-  - **A, Studerkammeret:** valnøtt, pergament og messingknapper. Fontene er Micro 5 og Jacquarda Bastarda 9.
-  - **B, Kartoteket:** mahogni, arkivkort og etikettholdere. Fonten er VT323.
-  - **C, Feltdagboka:** mørk eik, dagboksider og lærknapper med søm. Fontene er Jersey 10 og Jacquard 12.
-  - Planen er å bli i Qt Widgets med stilark (QSS) og pikselgrafikk, ikke bytte verktøy.
+- Utseende videre? Mulige neste steg: animasjon når kortet snus, lyd (krever `pyside6-addons` eller `afplay`), flere gjenstander på pulten, eller et eget appikon.
 - GitHub? I så fall som **privat** repo.
 - Neste funksjoner? Kandidater: statistikk per kortstokk eller over tid (graf), flytte kort mellom stokker, slette kort midt i øvingen, repetisjonsalgoritme (SM-2/FSRS) basert på `reviews`, import fra CSV.
