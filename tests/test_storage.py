@@ -3,7 +3,7 @@ from datetime import date, datetime
 
 import pytest
 
-from flashkort.storage import MIGRATIONS, SCHEMA_VERSION, Card, DeckNameTaken, Storage
+from flashkort.storage import MIGRATIONS, SCHEMA_VERSION, Card, DeckNameTaken, Import, Storage
 
 
 @pytest.fixture
@@ -270,3 +270,70 @@ def test_study_days_use_local_date(storage):
     for when in ["2026-12-13T23:59:59", "2026-12-14T00:00:01", "2026-12-14T18:00:00"]:
         storage.record_answer(hund.id, knew=True, first_in_round=True, when=datetime.fromisoformat(when))
     assert storage.study_days() == [date(2026, 12, 13), date(2026, 12, 14)]
+
+
+# --- Mange kort på én gang og innlesinger (migrering 4) ---
+
+
+def test_add_cards_saves_all_and_counts_them(storage):
+    deck = storage.create_deck("Spansk")
+    added = storage.add_cards(deck.id, [(" hund ", "perro"), ("katt", "gato")])
+    assert [(c.front, c.back) for c in added] == [("hund", "perro"), ("katt", "gato")]
+    assert [c.front for c in storage.cards(deck.id)] == ["hund", "katt"]
+    assert storage.cards_created() == 2
+    assert storage.imports() == []  # uten source lagres ingen innlesing
+
+
+def test_add_cards_is_all_or_nothing(storage):
+    deck = storage.create_deck("Spansk")
+    with pytest.raises(ValueError, match="begge|både"):
+        storage.add_cards(deck.id, [("hund", "perro"), ("katt", "  ")])
+    with pytest.raises(ValueError, match="kortstokk"):
+        storage.add_cards(9999, [("hund", "perro")])
+    assert storage.cards(deck.id) == []
+    assert storage.cards_created() == 0
+    assert storage.imports() == []
+
+
+def test_add_cards_records_where_they_came_from(storage):
+    deck = storage.create_deck("Biologi")
+    source = Import(kind="file", method="claude-haiku-5-5", origin="/tmp/celler.pdf", title="Celler",
+                    input_tokens=1200, output_tokens=300)
+    storage.add_cards(deck.id, [("mitokondrie", "cellens kraftverk"), ("ribosom", "lager proteiner")], source)
+    storage.add_card(deck.id, "for hånd", "ikke fra en innlesing")
+
+    [record] = storage.imports()
+    assert (record.kind, record.method, record.title, record.card_count) == ("file", "claude-haiku-5-5", "Celler", 2)
+    assert (record.input_tokens, record.output_tokens) == (1200, 300)
+    assert record.created_at[:4].isdigit() and "T" in record.created_at  # lokal tid som ISO-tekst
+
+
+def test_deleting_cards_keeps_the_import(storage):
+    deck = storage.create_deck("Biologi")
+    storage.add_cards(deck.id, [("a", "b")], Import(kind="paste", method="rules"))
+    storage.delete_deck(deck.id)
+    [record] = storage.imports()
+    assert record.card_count == 0  # historikken finnes, kortene er borte
+
+
+def test_add_no_cards_does_nothing(storage):
+    deck = storage.create_deck("Spansk")
+    assert storage.add_cards(deck.id, [], Import(kind="paste", method="rules")) == []
+    assert storage.imports() == []
+
+
+def test_upgrade_from_version_3_keeps_cards_without_import(tmp_path):
+    path = tmp_path / "v3.db"
+    db = sqlite3.connect(path)
+    db.executescript("".join(MIGRATIONS[:3]) + "PRAGMA user_version = 3;")
+    db.execute("INSERT INTO decks (name) VALUES ('Spansk')")
+    db.execute("INSERT INTO cards (deck_id, front, back) VALUES (1, 'hund', 'perro')")
+    db.commit()
+    db.close()
+
+    storage = Storage(path)
+    assert storage._db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert storage._db.execute("SELECT import_id FROM cards").fetchall() == [(None,)]
+    storage.add_cards(1, [("katt", "gato")], Import(kind="paste", method="rules"))
+    assert storage.imports()[0].card_count == 1
+    storage.close()

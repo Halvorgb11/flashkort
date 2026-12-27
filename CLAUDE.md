@@ -1,9 +1,9 @@
 # flashkort
 
 ## Om prosjektet
-Privat flashkort-app som kjører lokalt på Mac-en. Python med Qt-grensesnitt. Bare til eget bruk: ingen sky, ingen brukerkontoer, alle data lagres lokalt.
+Privat flashkort-app som kjører lokalt på Mac-en. Python med Qt-grensesnitt. Bare til eget bruk: ingen sky, ingen brukerkontoer, alle data lagres lokalt. Unntak (2026-12-27): når brukeren ber om kortforslag, sendes PDF-en eller teksten til Claude API (se `ROADMAP.md`).
 
-**Status (2026-12-27):** du kan lage, redigere og slette kortstokker og kort, og øve med «Kunne / Kunne ikke». Du kan også øve bare på kortene du bommet på, rette kort midt i en runde og se statistikk (streak, kort øvd, kort laget). Appen har et pikselert tema, «Studerkammeret». 84 tester går gjennom.
+**Status (2026-12-27):** du kan lage, redigere og slette kortstokker og kort, og øve med «Kunne / Kunne ikke». Du kan også øve bare på kortene du bommet på, rette kort midt i en runde og se statistikk (streak, kort øvd, kort laget). Appen har et pikselert tema, «Studerkammeret». Grunnmuren for «Les inn» (fase 0 i `ROADMAP.md`) er på plass. 98 tester går gjennom.
 
 ## Arbeidsregler for Claude
 - **Hold denne filen oppdatert.** Når noe viktig bestemmes eller endres (formål, funksjoner, stack, mappestruktur, kommandoer, konvensjoner, kjente fallgruver), oppdater relevant seksjon her i samme arbeidsøkt.
@@ -67,11 +67,15 @@ Slik virker det:
   - `app.py`: oppstart (`main`, `default_db_path`). Lager `QApplication`, åpner databasen og viser hovedvinduet.
   - `storage.py`: all databasekode.
     - `MIGRATIONS` og `SCHEMA_VERSION`.
-    - `Storage` med metoder for kortstokker (`create_deck`, `decks`, `rename_deck`, `delete_deck`), kort (`add_card`, `cards(deck_id, only_missed)`, `update_card`, `delete_card`), svar (`record_answer`) og statistikk (`study_days`, `cards_practiced`, `cards_created`, `card_count`).
-    - Dataklassene `Deck` (med `missed_count`) og `Card` (med `missed`), og feilen `DeckNameTaken`.
+    - `Storage` med metoder for kortstokker (`create_deck`, `decks`, `rename_deck`, `delete_deck`), kort (`add_card`, `add_cards(deck_id, cards, source)` for mange på én gang, `cards(deck_id, only_missed)`, `update_card`, `delete_card`), svar (`record_answer`), innlesinger (`imports`) og statistikk (`study_days`, `cards_practiced`, `cards_created`, `card_count`).
+    - Dataklassene `Deck` (med `missed_count`), `Card` (med `missed`) og `Import` (én innlesing), og feilen `DeckNameTaken`.
     - Ugyldig input eller id som ikke finnes gir `ValueError`.
   - `session.py`: `StudySession`, én øvingsrunde som en kø. Har `current`, `answer(knew)`, `done`, `total`, `known`, `missed_count`, `missed_cards()`, `first_try_count`, `current_was_missed` og `replace_card`. Uten Qt.
   - `stats.py`: `Stats`, `streaks(days, today)` og `collect(storage, today)`. Uten Qt.
+  - `importing/`: «Les inn» (se `ROADMAP.md`). Uten Qt.
+    - `model.py`: `Document` (det en kilde blir til), `CardDraft` (et kortforslag med `status` og `keep`) og `Status`.
+    - `cleanup.py`: `normalize`, `key` og `clean(drafts, existing_fronts)`. Duplikat = samme forside (`casefold`, så også æøå) som et kort i kortstokken.
+    - `pipeline.py`: `save(storage, drafts, source, deck_id | new_deck_name)`. Lagrer forslagene som er huket av, og sletter en ny kortstokk igjen hvis lagringen feiler.
   - `main_window.py`: `MainWindow`, med to sider i en `QStackedWidget`: statistikk og kortstokkliste på den ene, `StudyView` på den andre. `refresh_decks` oppdaterer også statistikken.
   - `stats_bar.py`: `StatsBar`, de fem statistikkflisene.
   - `study_view.py`: `StudyView(storage)`, øvingsvisningen med tre tilstander (spørsmål, svar, ferdig). Lagrer hvert svar. Sender signalet `finished` når du vil tilbake.
@@ -96,6 +100,7 @@ Slik virker det:
   - `conftest.py`: `qapp`-fixturen og `QT_QPA_PLATFORM=offscreen`.
   - `test_storage.py`, inkludert migreringer og oppgradering fra versjon 1.
   - `test_session.py`.
+  - `test_importing.py`: rydding og lagring i «Les inn».
   - `test_stats.py`: streak-tilfeller og `collect`.
   - `test_theme.py`: stilarket kan leses uten advarsler, alle bildene finnes, Retina-filene brukes riktig, og vinduet holder størrelsen. Fixturen `themed` legger temaet på og fjerner det etterpå. De andre GUI-testene kjører uten tema.
   - `test_gui.py`: klikker seg gjennom appen uten synlige vinduer. Fixturer:
@@ -115,11 +120,13 @@ Slik virker det:
   - `cards`: id, deck_id, front, back, missed, created_at.
   - `reviews`: ett svar per rad med id, card_id, knew, first_in_round og reviewed_at (lokal tid som ISO-tekst).
   - `counters`: name og value. Foreløpig bare `cards_created`.
+  - `imports`: én innlesing per rad, med id, kind (paste/file/url), method (`rules` eller modellnavnet), origin, title, input_tokens, output_tokens og created_at (lokal tid). `cards.import_id` peker hit (`ON DELETE SET NULL`), og er NULL for kort lagt til for hånd.
 - Sletter du en stokk, slettes kortene i den (`ON DELETE CASCADE`). `reviews.card_id` blir da `NULL` (`ON DELETE SET NULL`), så svarhistorikken og streaken beholdes.
-- Skjemaversjonen ligger i `PRAGMA user_version`, nå 3. Den nye versjonen er `len(MIGRATIONS)`. Migreringer:
+- Skjemaversjonen ligger i `PRAGMA user_version`, nå 4. Den nye versjonen er `len(MIGRATIONS)`. Migreringer:
   - 1: kortstokker og kort.
   - 2: `cards.missed` og `reviews`.
   - 3: `counters`. `cards_created` startet med antall kort som fantes da, siden tidligere slettede kort er ukjente.
+  - 4: `imports` og `cards.import_id`.
 
 ## Kommandoer
 - `uv run flashkort`: start appen.
@@ -168,10 +175,14 @@ Slik virker det:
 - 2026-12-27: Brukeren valgte stilprøve A, «Studerkammeret» (se Funksjoner). Vi blir i Qt Widgets med QSS.
 - 2026-12-27: Grafikken tegnes av et skript og lagres som PNG i repoet, i stedet for å tegnes når appen starter. Appen starter da raskere, og bildene kan ses på og sammenlignes.
 - 2026-12-27: Én kunstpiksel er 3 × 3 punkter (`SCALE`), også i fontene der det går (brødtekst 33 px). Små tekster (forklaringer og hjelpetekst) har 2 × 2.
+- 2026-12-27: Innlesing av informasjon bygges etter `ROADMAP.md`.
+  - PDF er viktigst, deretter Word.
+  - Det er greit at tekst og PDF-er sendes til Claude.
+  - Modellen er Claude Haiku 5.5 (`claude-haiku-5-5`) inntil videre, for å holde kostnaden nede. Bedre kortkvalitet kommer når prosjektet er ferdig.
 - 2026-12-14: Statistikken er felles for alle kortstokker. «Antall kort totalt» ble tolket som både «Kort øvd» og «Kort i samlingen», så begge vises. Brukeren kan be om å fjerne den ene.
 
 ## Åpne spørsmål
 - Utseende videre? Mulige neste steg: animasjon når kortet snus, lyd (krever `pyside6-addons` eller `afplay`), flere gjenstander på pulten, eller et eget appikon.
 - GitHub? I så fall som **privat** repo.
-- **Innlesing (2026-12-27):** roadmapen ligger i `ROADMAP.md`, men ingenting er bygget. Seks beslutninger nederst i roadmapen venter på brukeren: hvilke kilder først, om tekst skal sendes til Claude, modell, gjennomgang, gjenbruk av docxreader og duplikater.
+- **Innlesing (2026-12-27):** følg `ROADMAP.md`. Fase 0 (grunnmur) er ferdig. Beslutningene er tatt, bortsett fra docxreader: en egen agent vurderer om leserne der skal gjenbrukes (eventuelt med endringer i docxreader, som brukeren godtar) eller om vi skriver egne.
 - Andre funksjoner? Kandidater: statistikk per kortstokk eller over tid (graf), flytte kort mellom stokker, slette kort midt i øvingen og repetisjonsalgoritme (SM-2/FSRS) basert på `reviews`. (Import fra CSV er med i roadmapen.)

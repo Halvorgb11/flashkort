@@ -58,6 +58,22 @@ MIGRATIONS = [
     -- Kort laget før denne versjonen: vi vet bare om dem som fortsatt finnes.
     INSERT INTO counters (name, value) SELECT 'cards_created', COUNT(*) FROM cards;
     """,
+    # 4: innlesinger («Les inn»): hvor kortene kom fra
+    """
+    CREATE TABLE imports (
+        id            INTEGER PRIMARY KEY,
+        kind          TEXT NOT NULL,              -- 'paste', 'file' eller 'url'
+        method        TEXT NOT NULL,              -- 'rules' eller modellnavnet, f.eks. 'claude-haiku-5-5'
+        origin        TEXT NOT NULL DEFAULT '',   -- filsti eller URL ('' for innlimt tekst)
+        title         TEXT NOT NULL DEFAULT '',
+        input_tokens  INTEGER NOT NULL DEFAULT 0, -- forbruk hos Claude (0 for regler)
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        created_at    TEXT NOT NULL               -- lokal tid, "2026-12-27T19:05:00"
+    );
+    -- NULL for kort som er lagt til for hånd. Slettes innlesingen, beholdes kortene.
+    ALTER TABLE cards ADD COLUMN import_id INTEGER REFERENCES imports(id) ON DELETE SET NULL;
+    CREATE INDEX cards_by_import ON cards(import_id);
+    """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -77,6 +93,22 @@ class Card:
     front: str  # spørsmålet
     back: str  # svaret
     missed: bool = False  # merket «kunne ikke» (se `record_answer`)
+
+
+@dataclass(frozen=True)
+class Import:
+    """Én innlesing («Les inn»): hvor kortene kom fra og hvordan de ble laget."""
+
+    kind: str  # "paste" (limt inn), "file" eller "url"
+    method: str  # "rules" (faste regler) eller modellnavnet, f.eks. "claude-haiku-5-5"
+    origin: str = ""  # filsti eller URL
+    title: str = ""  # f.eks. tittelen på PDF-en
+    input_tokens: int = 0  # forbruk hos Claude
+    output_tokens: int = 0
+    # Fylles inn av databasen:
+    id: int | None = None
+    created_at: str = ""
+    card_count: int = 0  # kort fra innlesingen som fortsatt finnes
 
 
 class DeckNameTaken(ValueError):
@@ -173,6 +205,41 @@ class Storage:
             raise ValueError(f"Fant ingen kortstokk med id {deck_id}.") from None
         return Card(id=cursor.lastrowid, deck_id=deck_id, front=front, back=back)
 
+    def add_cards(self, deck_id: int, cards: list[tuple[str, str]], source: Import | None = None) -> list[Card]:
+        """Legger til mange kort (forside, bakside) på én gang, f.eks. fra «Les inn».
+
+        Alt eller ingenting: mangler ett kort tekst, eller finnes ikke kortstokken,
+        lagres ingen av dem. Med `source` lagres også hvor kortene kom fra.
+        """
+        cleaned = [(front.strip(), back.strip()) for front, back in cards]
+        if any(not front or not back for front, back in cleaned):
+            raise ValueError("Alle kortene må ha tekst både på forsiden og baksiden.")
+        if not cleaned:
+            return []
+        try:
+            with self._db:  # innlesingen, kortene og telleren, eller ingenting
+                import_id = None
+                if source is not None:
+                    import_id = self._db.execute(
+                        """INSERT INTO imports (kind, method, origin, title, input_tokens, output_tokens, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        (source.kind, source.method, source.origin, source.title,
+                         source.input_tokens, source.output_tokens, datetime.now().isoformat(timespec="seconds")),
+                    ).lastrowid
+                added = []
+                for front, back in cleaned:
+                    cursor = self._db.execute(
+                        "INSERT INTO cards (deck_id, front, back, import_id) VALUES (?, ?, ?, ?)",
+                        (deck_id, front, back, import_id),
+                    )
+                    added.append(Card(id=cursor.lastrowid, deck_id=deck_id, front=front, back=back))
+                self._db.execute(
+                    "UPDATE counters SET value = value + ? WHERE name = 'cards_created'", (len(added),)
+                )
+        except sqlite3.IntegrityError:  # brudd på REFERENCES: kortstokken finnes ikke
+            raise ValueError(f"Fant ingen kortstokk med id {deck_id}.") from None
+        return added
+
     def update_card(self, card_id: int, front: str, back: str) -> Card:
         """Endrer teksten på et kort og gir tilbake det oppdaterte kortet."""
         front, back = front.strip(), back.strip()
@@ -225,6 +292,25 @@ class Storage:
         except sqlite3.IntegrityError:  # brudd på REFERENCES: kortet finnes ikke
             raise ValueError(f"Fant ikke kort med id {card_id}.") from None
 
+
+    # --- Innlesinger ---
+
+    def imports(self) -> list[Import]:
+        """Alle innlesingene, eldste først, med antall kort som fortsatt finnes fra hver."""
+        rows = self._db.execute(
+            """
+            SELECT imports.id, kind, method, origin, title, input_tokens, output_tokens,
+                   imports.created_at, COUNT(cards.id)
+            FROM imports LEFT JOIN cards ON cards.import_id = imports.id
+            GROUP BY imports.id
+            ORDER BY imports.id
+            """
+        )
+        return [
+            Import(id=i, kind=kind, method=method, origin=origin, title=title, input_tokens=tokens_in,
+                   output_tokens=tokens_out, created_at=created, card_count=count)
+            for i, kind, method, origin, title, tokens_in, tokens_out, created, count in rows
+        ]
 
     # --- Statistikk (regnes ut i stats.py) ---
 
