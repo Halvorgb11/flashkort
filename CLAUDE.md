@@ -81,6 +81,10 @@ Slik virker det:
     - `spansk` gir en stokk med tre kort.
     - `answer_all` svarer til runden er ferdig.
 - `.gitignore`: holder `.venv`, cache og `*.db` utenfor git.
+- `design/`: stilprøver for et pikselert utseende. Ikke en del av appen, og ikke committet ennå.
+  - `stilprover.py` legger temaene A, B og C på den ekte appen med eksempeldata, og lagrer skjermbilder i `design/stilprover/`: `oversikt.png`, og `<tema>_hovedvindu.png` og `<tema>_oving.png` per tema.
+  - All pikselgrafikk (tre, papir, knapper, gjenstander) tegnes i koden og forstørres med `SCALE` = 3.
+  - `design/fonts/`: pikselfonter fra Google Fonts, med lisensene som `OFL-*.txt` (SIL Open Font License).
 
 ## Data
 - Databasen ligger i `~/Library/Application Support/flashkort/flashkort.db` (Qts `AppDataLocation`). Ta kopi av den filen for å sikkerhetskopiere kortene. (2026-12-14: filen fantes ikke ennå, så appen var ikke tatt i bruk.)
@@ -99,6 +103,7 @@ Slik virker det:
 ## Kommandoer
 - `uv run flashkort`: start appen.
 - `uv run pytest`: kjør tester.
+- `uv run python design/stilprover.py`: lag stilprøvene på nytt.
 - `uv sync`: installer avhengigheter. `uv add <pakke>`: legg til en avhengighet.
 - Git: lokalt repo (opprettet 2026-12-14), branch `main`, ingen remote. Commit-e-posten i repoet er GitHubs noreply-adresse (`git config user.email`), som i `docxreader`. Ikke bruk den private e-posten. Én commit per ferdige funksjon, med melding på norsk.
 
@@ -114,6 +119,14 @@ Slik virker det:
 - Tid lagres som lokal tid fra Python (`datetime.now()`), ikke SQLites `CURRENT_TIMESTAMP` (UTC). Ellers ville øving like etter midnatt havnet på feil dag i streaken.
 - Hold den nederste knappelinjen i `StudyView` smal. Blir den bredere enn vinduet, vokser hele vinduet. Hjelpeteksten har derfor egen linje.
 - Korttekst vises med `Qt.TextFormat.PlainText`, så tegn som `<` og `&` vises som de er og ikke tolkes som HTML.
+- `QFontDatabase.addApplicationFont` gir -1 (feil) med relativ sti. Bruk absolutt sti (`Path(...).resolve()`).
+- Pikselfontene har æøå, men ingen har ✓ eller ✗, og bare Press Start 2P har ← og →. Bruk pikselikoner eller `<` og `>`.
+- Font-erfaringer:
+  - I Pixelify Sans ligner 5 en S, og fonten blir uskarp i mange størrelser.
+  - I Press Start 2P og Silkscreen ligner Ø en 0.
+  - Micro 5, Jersey 10 og VT323 er lettleste. Jacquarda Bastarda 9 og Jacquard 12 (gammel håndskrift i piksler) passer til overskrifter.
+- QSS `border-image` med `repeat` gjentar alt utenom hjørnene. Tilfeldige flekker i pikselgrafikken må derfor ligge i hjørnene, ellers blir de et prikkmønster.
+- Stiler skrevet rett på widgetene (`setStyleSheet` i koden, f.eks. grå tekst i `StatsBar` og `StudyView`) overstyrer stilarket for appen. Et tema må flytte dem til stilarket.
 - Bruk `QT_QPA_PLATFORM=offscreen` for å kjøre Qt uten synlige vinduer (tester og skjermbilder). Meldingen «This plugin does not support propagateSizeHints()» er ufarlig.
 
 ## Beslutninger
@@ -126,5 +139,10 @@ Slik virker det:
 - 2026-12-14: Statistikken er felles for alle kortstokker. «Antall kort totalt» ble tolket som både «Kort øvd» og «Kort i samlingen», så begge vises. Brukeren kan be om å fjerne den ene.
 
 ## Åpne spørsmål
+- **Utseende (2026-12-15):** brukeren vil ha en varm 8-bit-stil. Flashkortene skal være papirark på en pult i mørkt tre, med en rustikk, antikk og gammeldags forskerstemning, og alle knapper pikselert og i samme tema. Tre stilprøver er laget i `design/`, og brukeren har ikke valgt ennå:
+  - **A, Studerkammeret:** valnøtt, pergament og messingknapper. Fontene er Micro 5 og Jacquarda Bastarda 9.
+  - **B, Kartoteket:** mahogni, arkivkort og etikettholdere. Fonten er VT323.
+  - **C, Feltdagboka:** mørk eik, dagboksider og lærknapper med søm. Fontene er Jersey 10 og Jacquard 12.
+  - Planen er å bli i Qt Widgets med stilark (QSS) og pikselgrafikk, ikke bytte verktøy.
 - GitHub? I så fall som **privat** repo.
 - Neste funksjoner? Kandidater: statistikk per kortstokk eller over tid (graf), flytte kort mellom stokker, slette kort midt i øvingen, repetisjonsalgoritme (SM-2/FSRS) basert på `reviews`, import fra CSV.
