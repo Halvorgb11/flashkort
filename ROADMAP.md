@@ -95,6 +95,7 @@ Veiviseren og gjennomgangstabellen trengs for alle kilder, også PDF. Derfor byg
   - Modellnavnet står ett sted i koden, så det er lett å bytte.
   - Kortlaging trenger lite tenking, så vi bruker `effort: low`, eller slår tenkingen av (det er lov på Haiku 5.5 opp til `effort: high`).
 - **Store PDF-er deles i sidebiter med `pypdf`:**
+  - En side er 1 500–3 000 tokens (tekst + sidebilde), så biter på rundt 30 sider holder seg under grensen. Base64 gjør filen omtrent en tredjedel større, så en bit bør være under ca. 24 MB for å holde seg under grensen på 32 MB per forespørsel.
   - Hver bit må holde seg under 100 000 tokens. Over det koster Haiku 5.5 fem ganger så mye, $0,50 / $2,50 i stedet for $0,10 / $0,50 per million tokens.
   - Bitene behandles én om gangen, med fremdriftslinje og «Avbryt».
 - **Hvordan kortene skal lages** (står i prompten):
@@ -119,7 +120,7 @@ Veiviseren og gjennomgangstabellen trengs for alle kilder, også PDF. Derfor byg
 - Du kan dra en fil inn i vinduet, eller trykke «Velg fil…». PDF virker allerede fra fase 2.
 - **.docx** gjøres om til tekst lokalt, fordi Claude API ikke leser Word-filer. Overskriftene beholdes, så lange dokumenter kan deles opp etter dem før de sendes til Claude.
 - **Tabeller med to kolonner** blir kort direkte uten Claude, for eksempel ordlister og gloselister.
-- Om vi bruker leserne i docxreader eller skriver vår egen, avgjøres av vurderingen i beslutning 5.
+- Word leses med docxreader etter endringene i beslutning 5. Endringene i docxreader gjøres først i denne fasen.
 - **Ferdig når:** et Word-dokument med overskrifter blir kortforslag, og en tabell med to kolonner blir kort uten nett.
 
 ### Fase 4: Andre filer, nettsider og utklippstavlen (middels)
@@ -154,9 +155,9 @@ Veiviseren og gjennomgangstabellen trengs for alle kilder, også PDF. Derfor byg
 | Fase | Hva du får | Nye pakker | Database | Størrelse | Status |
 |---|---|---|---|---|---|
 | 0 | Batch-lagring, duplikatsjekk og importhistorikk | – | migrering 4 | liten | ferdig 2026-12-27 |
-| 1 | Veiviseren: lim inn lister og tabeller, med gjennomgang | – | – | middels | ikke startet |
+| 1 | Veiviseren: lim inn lister og tabeller, med gjennomgang | – | – | middels | ferdig 2026-12-27 |
 | 2 | Kortforslag fra PDF (og limt tekst) med Claude Haiku 5.5 | `anthropic`, `pypdf` | (bruker `imports`) | stor | ikke startet |
-| 3 | Word (.docx), også tabeller | docxreader eller `python-docx` | – | middels | ikke startet |
+| 3 | Word (.docx), også tabeller | docxreader (`--extra word`) | – | middels | ikke startet |
 | 4 | Andre filer, nettsider og utklippstavlen | – | – | middels | ikke startet |
 | 5 | Innboks, kommandolinje og Snarveier | – | migrering 5 | middels | ikke startet |
 
@@ -166,7 +167,16 @@ Veiviseren og gjennomgangstabellen trengs for alle kilder, også PDF. Derfor byg
 2. **Claude:** det er greit at tekst og PDF-er sendes til Claude. Det skjer bare når brukeren trykker på knappen for det. Alt annet virker uten nett, og kortene lagres fortsatt bare lokalt.
 3. **Modell:** Claude Haiku 5.5 inntil videre, for å holde kostnaden nede. Kvaliteten på kortene kan forbedres når prosjektet er ferdig.
 4. **Gjennomgang før lagring:** alltid i appen. Kommandolinjen kan lagre strukturerte formater direkte med `--uten-gjennomgang`. (Anbefalingen, ikke motsagt.)
-5. **docxreader:** en egen agent vurderer om det lønner seg å gjenbruke leserne i `~/Dev/docxreader` (eventuelt med endringer der, som brukeren godtar) eller å skrive egne. Hvis gjenbruk med noen endringer er enklest, gjør vi det. Resultatet skrives inn her.
+5. **docxreader: gjenbruk etter små endringer der (alternativ B).** En egen agent vurderte dette 2026-12-27, og brukeren hadde sagt ja til endringer i docxreader. Endringene gjøres i fase 3:
+   - LangChain importeres først når den trengs, i `__init__.py`.
+   - Menyen i `readers/__init__.py` importerer hver leser først når den brukes. Mangler pakken, kommer en tydelig feilmelding.
+   - `MIME_TYPES` flyttes ut av `media.py`, og `extract_msg` importeres først når den trengs.
+   - `Block` får feltet `rows` med de rå tabellcellene. I dag blir Word-tabeller bare markdown, der sammenslåtte celler blir doble og linjeskift forsvinner.
+   - I `pyproject.toml` blir alle avhengigheter valgfrie extras (`word`, `pptx`, `xlsx`, `outlook`, `calendar`, `media`, `agent`, `all`). Dev-gruppen bruker `all`, så docxreader virker som før.
+   - flashkort legger den til med `uv add --editable ../docxreader --extra word`. Da følger bare python-docx og lxml med.
+   - En kontrakttest i flashkort sjekker at en Word-fil gir riktige overskriftsnivåer og tabellceller. Den fanger endringer i docxreader som ville knekt flashkort.
+   - PDF skriver vi selv i flashkort, med `pypdf` og `anthropic`. Logikken i docxreader er laget for LangChain og stopper ved 20 sider.
+   - Agenten prøvde endringene på en kopi, og alle de 254 testene i docxreader gikk gjennom.
 6. **Duplikater:** vises i gjennomgangen, men er krysset bort som standard. (Anbefalingen, ikke motsagt.)
 
 ## Risikoer

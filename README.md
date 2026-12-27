@@ -13,6 +13,7 @@ uv run flashkort
 3. Velg en kortstokk og trykk **Øv** (eller dobbeltklikk). **Mellomrom** viser svaret. Svar så **← Kunne ikke** eller **→ Kunne**. Kort du ikke kunne, kommer igjen senere i runden. **R** retter kortet som vises, og **Esc** tar deg tilbake.
 4. Etter runden kan du øve på **de du bommet på** (B). Fra listen kan du når som helst øve på kortene som er merket **kunne ikke**.
 5. Med **Rediger** kan du endre navn på kortstokken, rette eller slette kort, eller slette hele stokken.
+6. Med **Les inn …** lager du mange kort på én gang. Lim inn en liste, for eksempel «hund – perro» på hver linje, CSV, en Anki-eksport eller `Q:` / `A:`. Se så over forslagene og legg dem i en kortstokk, eller i en ny. Kort som finnes fra før, er krysset bort.
 
 Øverst ser du streak (dager på rad du har øvd), lengste streak, kort øvd, kort laget og kort i samlingen.
 

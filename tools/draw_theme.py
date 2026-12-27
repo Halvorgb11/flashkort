@@ -300,6 +300,28 @@ QUESTION = [".###.", "#...#", "....#", "...#.", "..#..", ".....", "..#.."]
 EXCLAIM = ["..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#.."]
 
 
+def checkbox(checked: bool) -> QImage:
+    """Avkrysningsboks: en liten papirrute med blekkramme, og en rød hake når den er krysset av. 9 × 9."""
+    size = 9
+    img = canvas(size, size)
+    shade = QColor(art.PAPER).darker(118)
+    for y in range(size):
+        for x in range(size):
+            if x in (0, size - 1) or y in (0, size - 1):
+                if not (x in (0, size - 1) and y in (0, size - 1)):  # avrundede hjørner
+                    put(img, x, y, art.PAPER_OUTLINE)
+            elif x == 1 or y == 1:
+                put(img, x, y, shade)  # nedsenket, som tekstfeltene
+            else:
+                put(img, x, y, art.PAPER)
+    if checked:
+        for y, row in enumerate(CHECK):
+            for x, ch in enumerate(row):
+                if ch == "#":
+                    put(img, 1 + x, 1 + y, art.RIBBON)
+    return img
+
+
 def seal(mark: list[str]) -> QImage:
     """Rødt lakksegl med et tegn i, til spørsmålsboksene. 16 × 16."""
     img = canvas(16, 16)
@@ -407,6 +429,8 @@ def main() -> None:
     # Piltaster i hjelpeteksten. Den er skrevet med fontpiksler på 2, så pilene forstørres 2 ganger.
     save(from_ascii(KEY_LEFT, {"#": art.HINT}), "key_left", scale=2)
     save(from_ascii([row[::-1] for row in KEY_LEFT], {"#": art.HINT}), "key_right", scale=2)
+    save(checkbox(False), "checkbox_off")
+    save(checkbox(True), "checkbox_on")
     save(seal(QUESTION), "seal_question")
     save(seal(EXCLAIM), "seal_warning")
     save(books(), "books")

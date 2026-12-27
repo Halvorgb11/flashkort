@@ -170,6 +170,18 @@ QHeaderView::section {
     padding: 0px 9px;
 }
 
+/* --- Avkrysningsbokser (i tabeller og ellers) --- */
+QTableView::indicator, QCheckBox::indicator {
+    width: 27px;
+    height: 27px;
+}
+QTableView::indicator:unchecked, QCheckBox::indicator:unchecked {
+    image: url($assets/checkbox_off.png);
+}
+QTableView::indicator:checked, QCheckBox::indicator:checked {
+    image: url($assets/checkbox_on.png);
+}
+
 /* --- Rammen rundt «Valgt kort» --- */
 QGroupBox {
     font-family: "$heading_font";  /* gjelder bare tittelen; widgetene inni har sin egen font */

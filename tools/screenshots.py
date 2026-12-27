@@ -29,6 +29,7 @@ from flashkort import dialogs, theme
 from flashkort.add_card_dialog import AddCardDialog
 from flashkort.deck_editor_dialog import DeckEditorDialog
 from flashkort.edit_card_dialog import EditCardDialog
+from flashkort.import_dialog import ImportDialog
 from flashkort.main_window import MainWindow
 from flashkort.storage import Storage
 
@@ -133,6 +134,17 @@ def main() -> None:
     ask.setTextValue("Fugler")
     shoot(ask, "10_ny_kortstokk")
     ask.close()
+
+    spansk = next(d for d in storage.decks() if d.name == "Spansk")
+    read_in = ImportDialog(storage, spansk.id, parent=window)
+    read_in.text_edit.setPlainText(
+        "ord 1 – palabra 1\nhund – perro\nkatt – gato\nfugl – pájaro\nhus – casa\n"
+        "bil – coche\nlang setning – una frase muy larga\nque sigue\neple – manzana\nKATT – el gato"
+    )
+    shoot(read_in, "11_les_inn")
+    read_in.show_review()
+    shoot(read_in, "12_les_inn_gjennomgang")
+    read_in.close()
 
     QTimer.singleShot(0, app.quit)
     print(f"Ferdig: {OUT}")

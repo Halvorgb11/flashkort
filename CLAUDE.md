@@ -3,7 +3,7 @@
 ## Om prosjektet
 Privat flashkort-app som kjører lokalt på Mac-en. Python med Qt-grensesnitt. Bare til eget bruk: ingen sky, ingen brukerkontoer, alle data lagres lokalt. Unntak (2026-12-27): når brukeren ber om kortforslag, sendes PDF-en eller teksten til Claude API (se `ROADMAP.md`).
 
-**Status (2026-12-27):** du kan lage, redigere og slette kortstokker og kort, og øve med «Kunne / Kunne ikke». Du kan også øve bare på kortene du bommet på, rette kort midt i en runde og se statistikk (streak, kort øvd, kort laget). Appen har et pikselert tema, «Studerkammeret». Grunnmuren for «Les inn» (fase 0 i `ROADMAP.md`) er på plass. 98 tester går gjennom.
+**Status (2026-12-27):** du kan lage, redigere og slette kortstokker og kort, og øve med «Kunne / Kunne ikke». Du kan også øve bare på kortene du bommet på, rette kort midt i en runde og se statistikk (streak, kort øvd, kort laget). Appen har et pikselert tema, «Studerkammeret». Med «Les inn» kan du lime inn lister og lage mange kort på én gang (fase 0 og 1 i `ROADMAP.md`). 124 tester går gjennom.
 
 ## Arbeidsregler for Claude
 - **Hold denne filen oppdatert.** Når noe viktig bestemmes eller endres (formål, funksjoner, stack, mappestruktur, kommandoer, konvensjoner, kjente fallgruver), oppdater relevant seksjon her i samme arbeidsøkt.
@@ -56,6 +56,10 @@ Slik virker det:
   - På pulten står et lys og bøker (hovedvinduet), og bøker og et blekkhus med fjærpenn (øvingen).
   - Spørsmålsboksene viser et lakksegl med «?» eller «!» i stedet for systemikonene.
   - Fontene er Micro 5 for all tekst og Jacquarda Bastarda 9 (pikselert gammel håndskrift) for overskrifter.
+- **Les inn** (veiviser, `ImportDialog`):
+  1. Lim inn tekst. Formatet og skilletegnet gjettes, men kan velges. Formatene er én linje per kort (tabulator, `–`, `-`, `=`, `;`, `:`, `,`, `->`, CSV og Anki-eksport), blokker skilt med tom linje, og `Q:` / `A:`.
+  2. Gå gjennom forslagene i en tabell. Du velger kortstokk eller «Ny kortstokk …», og retter med dobbeltklikk (¶ = linjeskift). Duplikater, kort som står to ganger og kort som mangler tekst er krysset bort. «Legg til N kort» lagrer, og Cmd+Enter går videre eller lagrer.
+  - Hver innlesing lagres i `imports`. PDF (med Claude) og Word kommer i fase 2 og 3.
 - Ikke laget ennå: flytte kort til en annen stokk, slette kort midt i en runde, søk, statistikk per kortstokk, og repetisjon over flere dager (SM-2/FSRS).
 
 ## Mappestruktur
@@ -75,7 +79,9 @@ Slik virker det:
   - `importing/`: «Les inn» (se `ROADMAP.md`). Uten Qt.
     - `model.py`: `Document` (det en kilde blir til), `CardDraft` (et kortforslag med `status` og `keep`) og `Status`.
     - `cleanup.py`: `normalize`, `key` og `clean(drafts, existing_fronts)`. Duplikat = samme forside (`casefold`, så også æøå) som et kort i kortstokken.
+    - `parsers.py`: `parse(text, fmt, separator) -> ParseResult` (forslag, format, skilletegn, `describe()`). `Format` er AUTO, LINES, BLOCKS og QA. Gjetting: Q/A hvis de fleste linjene er merket, ellers skilletegnet som finnes i minst 60 % av linjene, ellers blokker (minst to, skilt av tomme linjer).
     - `pipeline.py`: `save(storage, drafts, source, deck_id | new_deck_name)`. Lagrer forslagene som er huket av, og sletter en ny kortstokk igjen hvis lagringen feiler.
+  - `import_dialog.py`: `ImportDialog(storage, selected_deck_id)`, veiviseren «Les inn» med to sider (kilde og gjennomgang). `self.drafts` er listen med forslag, og ryddes på nytt (`_reclean`) etter hver endring, men avkrysningen beholdes der statusen er den samme. `saved_deck` forteller hovedvinduet hvor kortene havnet.
   - `main_window.py`: `MainWindow`, med to sider i en `QStackedWidget`: statistikk og kortstokkliste på den ene, `StudyView` på den andre. `refresh_decks` oppdaterer også statistikken.
   - `stats_bar.py`: `StatsBar`, de fem statistikkflisene.
   - `study_view.py`: `StudyView(storage)`, øvingsvisningen med tre tilstander (spørsmål, svar, ferdig). Lagrer hvert svar. Sender signalet `finished` når du vil tilbake.
@@ -101,6 +107,8 @@ Slik virker det:
   - `test_storage.py`, inkludert migreringer og oppgradering fra versjon 1.
   - `test_session.py`.
   - `test_importing.py`: rydding og lagring i «Les inn».
+  - `test_parsers.py`: formatene og gjettingen.
+  - `test_import_dialog.py`: veiviseren.
   - `test_stats.py`: streak-tilfeller og `collect`.
   - `test_theme.py`: stilarket kan leses uten advarsler, alle bildene finnes, Retina-filene brukes riktig, og vinduet holder størrelsen. Fixturen `themed` legger temaet på og fjerner det etterpå. De andre GUI-testene kjører uten tema.
   - `test_gui.py`: klikker seg gjennom appen uten synlige vinduer. Fixturer:
@@ -161,6 +169,7 @@ Slik virker det:
 - `QIcon(fil)` tar bare med `@2x`-filen hvis appen startet på en Retina-skjerm. `theme.icon` legger derfor til begge filene selv.
 - Stiler skrevet rett på widgetene (`setStyleSheet` i koden) overstyrer stilarket for appen. Gi widgeten et objektnavn eller en egenskap, og skriv stilen i `theme/style.py`. Når en egenskap endres mens appen kjører (f.eks. `warning` på streak-teksten), må widgeten få `style().unpolish(w)` og `style().polish(w)`, ellers leses ikke stilarket på nytt.
 - Skjulte widgets teller ikke i et oppsett, men synlige gjør det, også før første runde. `StudyView` skjuler derfor tilstandsknappene i `__init__`. Ellers ville alle sju stått på én linje og gjort vinduet bredere enn 1100.
+- `QTableWidget.itemChanged` sendes også når koden selv fyller tabellen. `ImportDialog._fill_table` bruker derfor `blockSignals(True)` mens den fyller, ellers ville hver rad utløst en ny rydding.
 - Radhøyden i `QTableWidget` følger ikke fonten i stilarket. `DeckEditorDialog` setter den selv etter `ensurePolished()`.
 - I `string.Template` må navnene være unike: `heading` var både en farge og en størrelse, og det ble `#f0c56apx`. Derfor brukes prefiksene `size_` og `nine_`.
 - Bruk `QT_QPA_PLATFORM=offscreen` for å kjøre Qt uten synlige vinduer (tester og skjermbilder). Meldingen «This plugin does not support propagateSizeHints()» er ufarlig.
@@ -184,5 +193,5 @@ Slik virker det:
 ## Åpne spørsmål
 - Utseende videre? Mulige neste steg: animasjon når kortet snus, lyd (krever `pyside6-addons` eller `afplay`), flere gjenstander på pulten, eller et eget appikon.
 - GitHub? I så fall som **privat** repo.
-- **Innlesing (2026-12-27):** følg `ROADMAP.md`. Fase 0 (grunnmur) er ferdig. Beslutningene er tatt, bortsett fra docxreader: en egen agent vurderer om leserne der skal gjenbrukes (eventuelt med endringer i docxreader, som brukeren godtar) eller om vi skriver egne.
+- **Innlesing (2026-12-27):** følg `ROADMAP.md`. Fase 0 og 1 er ferdige, og alle beslutningene er tatt. Neste er fase 2, PDF med Claude Haiku 5.5. docxreader gjenbrukes til Word etter små endringer der (beslutning 5 i roadmapen), og endringene gjøres først i fase 3.
 - Andre funksjoner? Kandidater: statistikk per kortstokk eller over tid (graf), flytte kort mellom stokker, slette kort midt i øvingen og repetisjonsalgoritme (SM-2/FSRS) basert på `reviews`. (Import fra CSV er med i roadmapen.)

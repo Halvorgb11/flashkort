@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from flashkort import dialogs, theme
 from flashkort.add_card_dialog import AddCardDialog
 from flashkort.deck_editor_dialog import DeckEditorDialog
+from flashkort.import_dialog import ImportDialog
 from flashkort.stats import collect
 from flashkort.stats_bar import StatsBar
 from flashkort.storage import Deck, Storage
@@ -49,6 +50,9 @@ class MainWindow(QMainWindow):
         new_deck_button.clicked.connect(self.new_deck)
         self.add_card_button = QPushButton("Legg til kort")
         self.add_card_button.clicked.connect(self.add_cards)
+        read_in_button = QPushButton("Les inn …")
+        read_in_button.setToolTip("Lag mange kort på én gang fra tekst du limer inn")
+        read_in_button.clicked.connect(self.read_in)
         self.edit_button = QPushButton("Rediger")
         self.edit_button.setToolTip("Endre navn, endre eller slette kort, eller slette kortstokken")
         self.edit_button.clicked.connect(self.edit_deck)
@@ -62,6 +66,7 @@ class MainWindow(QMainWindow):
         buttons = QHBoxLayout()
         buttons.addWidget(new_deck_button)
         buttons.addWidget(self.add_card_button)
+        buttons.addWidget(read_in_button)
         buttons.addWidget(self.edit_button)
         buttons.addStretch()  # skyver øveknappene helt til høyre
         buttons.addWidget(self.study_missed_button)
@@ -163,6 +168,13 @@ class MainWindow(QMainWindow):
         dialog = AddCardDialog(self.storage, self.storage.decks(), deck.id, parent=self)
         dialog.exec()  # venter til dialogen lukkes
         self.refresh_decks(select_id=dialog.current_deck_id())  # oppdaterer antall kort
+
+    def read_in(self) -> None:
+        """«Les inn»: mange kort på én gang, i den valgte kortstokken eller en ny."""
+        deck = self.selected_deck()
+        dialog = ImportDialog(self.storage, deck.id if deck else None, parent=self)
+        if dialog.exec() and dialog.saved_deck:
+            self.refresh_decks(select_id=dialog.saved_deck.id)  # vis stokken kortene kom i
 
     def edit_deck(self) -> None:
         deck = self.selected_deck()
