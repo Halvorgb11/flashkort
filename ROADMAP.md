@@ -158,7 +158,7 @@ Veiviseren og gjennomgangstabellen trengs for alle kilder, også PDF. Derfor byg
 | 1 | Veiviseren: lim inn lister og tabeller, med gjennomgang | – | – | middels | ferdig 2026-12-27 |
 | 2 | Kortforslag fra PDF (og limt tekst) med Claude Haiku 5.5 | `anthropic`, `pypdf` | (bruker `imports`) | stor | bygget 2026-12-27, ikke prøvd mot API-et ennå (nøkkelen er lagt inn) |
 | 3 | Word (.docx), også tabeller | docxreader (`--extra word`) | – | middels | ferdig 2026-12-28 |
-| 4 | Andre filer, nettsider og utklippstavlen | – | – | middels | ikke startet |
+| 4 | Andre filer, nettsider og utklippstavlen | docxreader `pptx`/`xlsx`, `pillow` | – | middels | ferdig 2026-12-28 |
 | 5 | Innboks, kommandolinje og Snarveier | – | migrering 5 | middels | ikke startet |
 
 ## Beslutninger (2026-12-27)

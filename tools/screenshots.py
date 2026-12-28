@@ -34,6 +34,8 @@ from flashkort.edit_card_dialog import EditCardDialog
 from flashkort.import_dialog import WORKING, ImportDialog
 from flashkort.importing.generator import Generation
 from flashkort.importing.model import CardDraft
+from flashkort.importing.sources import load_web
+from flashkort.importing.web import WebPage, page_sections, page_title
 from flashkort.main_window import MainWindow
 from flashkort.storage import Storage
 
@@ -198,6 +200,18 @@ def main() -> None:
     word.next_step()
     shoot(word, "17_word_gjennomgang")
     word.close()
+
+    # Nettside: en side laget her (skriptet går ikke ut på nett)
+    html = ("<html><head><title>Celle – Wikipedia</title></head><body><nav>Meny</nav><main>"
+            "<h1>Celle</h1><p>En celle er den minste levende enheten.</p>"
+            + "".join(f"<h2>Avsnitt {n}</h2><p>{'Mitokondriene er cellens kraftverk. ' * 40}</p>" for n in range(8))
+            + "</main></body></html>")
+    page = WebPage("https://no.wikipedia.org/wiki/Celle_(biologi)", page_title(html), sections=page_sections(html))
+    web = ImportDialog(storage, spansk.id, parent=window)
+    web.url_edit.setText(page.url)
+    web._show_source(load_web(page), "")
+    shoot(web, "18_nettside")
+    web.close()
 
     QTimer.singleShot(0, app.quit)
     print(f"Ferdig: {OUT}")

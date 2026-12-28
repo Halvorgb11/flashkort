@@ -7,8 +7,13 @@ Utseendet styres av temaet (`flashkort/theme/`). Her settes bare objektnavn
 og egenskaper som stilarket kjenner igjen, pluss gjenstandene på pulten.
 """
 
+from collections.abc import Callable
+from pathlib import Path
+
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -24,6 +29,7 @@ from flashkort import dialogs, theme
 from flashkort.add_card_dialog import AddCardDialog
 from flashkort.deck_editor_dialog import DeckEditorDialog
 from flashkort.import_dialog import ImportDialog
+from flashkort.importing.sources import SUPPORTED
 from flashkort.stats import collect
 from flashkort.stats_bar import StatsBar
 from flashkort.storage import Deck, Storage
@@ -51,7 +57,8 @@ class MainWindow(QMainWindow):
         self.add_card_button = QPushButton("Legg til kort")
         self.add_card_button.clicked.connect(self.add_cards)
         read_in_button = QPushButton("Les inn …")
-        read_in_button.setToolTip("Lag mange kort på én gang fra tekst, PDF eller Word")
+        read_in_button.setToolTip("Lag mange kort på én gang fra tekst, en fil eller en nettside.\n"
+                                  "Cmd+Shift+V limer inn fra utklippstavlen. Du kan også dra en fil inn i vinduet.")
         read_in_button.clicked.connect(self.read_in)
         self.edit_button = QPushButton("Rediger")
         self.edit_button.setToolTip("Endre navn, endre eller slette kort, eller slette kortstokken")
@@ -102,6 +109,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.pages)
 
         self.refresh_decks()
+
+        # «Lim inn som kort» og filer som dras inn, åpner «Les inn» med innholdet.
+        QShortcut(QKeySequence("Ctrl+Shift+V"), self, self.paste_as_cards)  # Cmd+Shift+V på Mac
+        self.setAcceptDrops(True)
 
     # --- Kortstokklisten ---
 
@@ -169,12 +180,38 @@ class MainWindow(QMainWindow):
         dialog.exec()  # venter til dialogen lukkes
         self.refresh_decks(select_id=dialog.current_deck_id())  # oppdaterer antall kort
 
-    def read_in(self) -> None:
-        """«Les inn»: mange kort på én gang, i den valgte kortstokken eller en ny."""
+    def read_in(self, prepare: Callable[[ImportDialog], None] | None = None) -> None:
+        """«Les inn»: mange kort på én gang, i den valgte kortstokken eller en ny.
+        `prepare(dialog)` fyller veiviseren først, f.eks. med en fil som ble dratt inn."""
         deck = self.selected_deck()
         dialog = ImportDialog(self.storage, deck.id if deck else None, parent=self)
+        if prepare:
+            prepare(dialog)
         if dialog.exec() and dialog.saved_deck:
             self.refresh_decks(select_id=dialog.saved_deck.id)  # vis stokken kortene kom i
+
+    def paste_as_cards(self) -> None:
+        """Cmd+Shift+V: «Les inn» med det som ligger på utklippstavlen (tekst, nettadresse, bilde eller fil)."""
+        if self.pages.currentIndex() != 0:  # ikke midt i en øvingsrunde
+            return
+        mime = QApplication.clipboard().mimeData()
+        self.read_in(lambda dialog: dialog.paste_from(mime))
+
+    def _dropped_file(self, event) -> Path | None:
+        urls = event.mimeData().urls()
+        if (self.pages.currentIndex() == 0 and len(urls) == 1 and urls[0].isLocalFile()
+                and urls[0].toLocalFile().lower().endswith(SUPPORTED)):
+            return Path(urls[0].toLocalFile())
+        return None
+
+    def dragEnterEvent(self, event) -> None:
+        if self._dropped_file(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        if path := self._dropped_file(event):
+            event.acceptProposedAction()
+            self.read_in(lambda dialog: dialog.choose_file(path))
 
     def edit_deck(self) -> None:
         deck = self.selected_deck()

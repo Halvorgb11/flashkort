@@ -1,9 +1,12 @@
-"""Word-dokumenter (.docx), lest med docxreader (`~/Dev/docxreader`, extraen `word`).
+"""Office-dokumenter: Word (.docx), PowerPoint (.pptx) og Excel (.xlsx), lest med
+docxreader (`~/Dev/docxreader`, extraene `word`, `pptx` og `xlsx`).
 
-Claude API leser ikke Word-filer, så vi gjør dem om til tekst her:
+Claude API leser ikke Office-filer, så vi gjør dem om til tekst her:
 - `sections`: teksten (som markdown) delt ved hver overskrift, så lange dokumenter
-  kan sendes til Claude i biter uten å kutte midt i et kapittel.
-- `tables`: cellene i hver tabell, slik de står i filen (`Block.rows`).
+  kan sendes til Claude i biter uten å kutte midt i et kapittel. I PowerPoint er
+  hvert lysbilde en overskrift («## Lysbilde 3: Celler»), i Excel hvert ark.
+- `tables`: cellene i hver tabell, rad for rad. Word og PowerPoint: `Block.rows`.
+  Excel: docxreaders tabeller (`TABLE_READERS`), med overskriftsraden først.
 
 Tabeller med to kolonner (ordlister, gloser, begrep – forklaring) blir kort
 direkte med `table_drafts`, uten Claude.
@@ -13,28 +16,39 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from docxreader.blocks import DocumentError
-from docxreader.readers import load_document
+from docxreader.readers import TABLE_READERS, load_document
 
 from flashkort.importing.model import CardDraft
 
+SUFFIXES = {".docx": "Word", ".pptx": "PowerPoint", ".xlsx": "Excel"}
 
-class WordError(ValueError):
-    """Word-filen kan ikke leses. Meldingen kan vises til brukeren."""
+
+class OfficeError(ValueError):
+    """Filen kan ikke leses. Meldingen kan vises til brukeren."""
 
 
 @dataclass(frozen=True)
-class WordDocument:
+class OfficeDocument:
     title: str  # tittelen i dokumentet, ellers filnavnet
     sections: tuple[str, ...]  # tekst (markdown), én per overskrift
     tables: tuple[list[list[str]], ...]  # cellene i hver tabell, rad for rad
     words: int
 
 
-def read_word(path: Path) -> WordDocument:
+def read_office(path: Path) -> OfficeDocument:
+    suffix = path.suffix.lower()
+    name = SUFFIXES.get(suffix, "Office")
     try:
         blocks, _meta = load_document(str(path))  # metateksten (topp- og bunntekst) brukes ikke
+        if suffix in TABLE_READERS:  # Excel: tabellene uten «Rad»-kolonnen som tekstversjonen har
+            tables = tuple([t.header, *(cells for _number, cells in t.rows)] for t in TABLE_READERS[suffix](path)
+                           if t.header)
+        else:
+            tables = tuple(b.rows for b in blocks if b.is_table and b.rows)
     except DocumentError as error:
-        raise WordError(f"Kunne ikke lese Word-filen: {error}") from None
+        raise OfficeError(f"Kunne ikke lese {name}-filen: {error}") from None
+    except Exception as error:  # noqa: BLE001  (en feil i et bibliotek skal vises, ikke krasje appen)
+        raise OfficeError(f"Kunne ikke lese {name}-filen ({type(error).__name__}: {error}).") from None
 
     # Tittelen er den første overskriften på nivå 1 (Word-stilen «Tittel» eller «Overskrift 1»).
     title = next((b.heading_text for b in blocks if b.heading_level == 1), "") or path.stem
@@ -43,10 +57,10 @@ def read_word(path: Path) -> WordDocument:
         if block.heading_level or not sections:  # hver overskrift begynner en ny del
             sections.append([])
         sections[-1].append(block.markdown)
-    return WordDocument(
+    return OfficeDocument(
         title=title,
         sections=tuple("\n\n".join(parts) for parts in sections if any(p.strip() for p in parts)),
-        tables=tuple(b.rows for b in blocks if b.is_table and b.rows),
+        tables=tables,
         words=sum(b.words for b in blocks),
     )
 

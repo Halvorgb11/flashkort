@@ -32,11 +32,12 @@ Slik lager du gode kort:
 - Baksiden er kort og presis: helst noen få ord eller én setning.
 - Ingen ja/nei-spørsmål. Ikke spør om dokumentets oppbygging (sidetall, kapittelnummer, overskrifter) eller om forfatteren, med mindre det er en del av fagstoffet.
 - Bare innhold som står i dokumentet. Ikke legg til egne fakta.
+- Hopp over menyer, navigasjon, lenkelister, kildehenvisninger og annen støy som ikke er fagstoff (tekst fra nettsider har ofte slikt).
 
 Feltene:
 - front, back: forsiden og baksiden.
 - source_excerpt: en kort, ordrett setning eller frase fra dokumentet som kortet bygger på (høyst ca. 200 tegn).
-- page: sidenummeret i PDF-en du fikk, der 1 er første side. null hvis du fikk ren tekst.
+- page: sidenummeret i PDF-en du fikk, der 1 er første side. null hvis du fikk ren tekst eller et bilde.
 - deck_name: et kort, beskrivende navn på en kortstokk for dette innholdet (2–5 ord), på samme språk som kortene."""
 
 
@@ -64,14 +65,18 @@ class Options:
 
 @dataclass(frozen=True)
 class Part:
-    """Én forespørsel: enten PDF-sider eller tekst."""
+    """Én forespørsel: PDF-sider, et bilde eller tekst."""
 
     pdf: bytes | None = None
     text: str = ""
     first_page: int = 1  # for PDF-sider: hvilke sider i hele dokumentet dette er
     last_page: int = 1
+    image: bytes | None = None
+    media_type: str = ""  # for bildet, f.eks. "image/jpeg"
 
     def describe(self) -> str:
+        if self.image is not None:
+            return "bildet"
         if self.pdf is None:
             return "teksten"
         return f"side {self.first_page}" if self.first_page == self.last_page else \
@@ -112,13 +117,14 @@ class _Answer(BaseModel):
 
 
 def _instructions(part: Part, options: Options) -> str:
-    source = "dette dokumentet" if part.pdf is not None else "teksten under"
+    source = ("dette dokumentet" if part.pdf is not None else "dette bildet" if part.image is not None
+              else "teksten under")
     language = (f"Skriv kortene på {options.language}." if options.language
                 else "Skriv kortene på samme språk som dokumentet.")
     lines = [f"Lag flashkort fra {source}.", f"Mengde: {AMOUNT_GUIDANCE[options.amount]}.", language]
     if options.focus.strip():
         lines.append(f"Fokus: {options.focus.strip()}")
-    if part.pdf is None:
+    if part.pdf is None and part.image is None:
         lines.append(f"\n<tekst>\n{part.text}\n</tekst>")
     return "\n".join(lines)
 
@@ -128,6 +134,9 @@ def _content(part: Part, options: Options) -> list[dict]:
     if part.pdf is not None:  # PDF-en først, så instruksjonene
         data = base64.standard_b64encode(part.pdf).decode("ascii")  # uten linjeskift, som API-et krever
         content.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": data}})
+    if part.image is not None:  # bildet først, så instruksjonene
+        data = base64.standard_b64encode(part.image).decode("ascii")
+        content.append({"type": "image", "source": {"type": "base64", "media_type": part.media_type, "data": data}})
     content.append({"type": "text", "text": _instructions(part, options)})
     return content
 

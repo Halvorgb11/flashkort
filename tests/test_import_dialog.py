@@ -1,10 +1,9 @@
 """GUI-tester for veiviseren «Les inn» (uten synlige vinduer)."""
 
 import pytest
-from PySide6.QtCore import Qt
 from docx import Document as WordFile
-from test_claude_import import make_pdf
-from test_word import make_docx
+from helpers import make_docx, make_pdf, png
+from PySide6.QtCore import Qt
 
 from flashkort import dialogs
 from flashkort.import_dialog import BACK, KEEP, NEW_DECK, PAGE, REVIEW, SOURCE, STATUS, ImportDialog
@@ -238,7 +237,7 @@ def test_broken_pdf_shows_a_warning(storage, tmp_path, monkeypatch):
     dialog = ImportDialog(storage)
     dialog.choose_file(broken)
     assert "Kunne ikke lese PDF-en" in warnings[0]
-    assert dialog.file_path is None
+    assert dialog.file is None
 
 
 # --- Word (fase 3) ---
@@ -294,8 +293,130 @@ def test_word_without_tables_starts_with_claude(storage, tmp_path):
 def test_unsupported_file_type(storage, tmp_path, monkeypatch):
     warnings = []
     monkeypatch.setattr(dialogs, "warn", lambda parent, title, text: warnings.append(text))
-    (tmp_path / "notat.txt").write_text("hei")
+    (tmp_path / "arkiv.zip").write_bytes(b"PK")
     dialog = ImportDialog(storage)
-    dialog.choose_file(tmp_path / "notat.txt")
-    assert warnings == ["Velg en PDF eller et Word-dokument (.docx)."]
-    assert dialog.file_path is None
+    dialog.choose_file(tmp_path / "arkiv.zip")
+    assert warnings[0].startswith("Filtypen støttes ikke.")
+    assert dialog.file is None
+
+
+# --- Tekstfiler, bilder, nettsider og utklippstavlen (fase 4) ---
+
+
+def wait_for(qapp, thread):
+    assert thread is not None
+    assert thread.wait(10_000)
+    qapp.processEvents()  # leverer signalene fra tråden
+
+
+def test_text_file_goes_into_the_text_field(storage, tmp_path):
+    path = tmp_path / "gloser.txt"
+    path.write_text("hund – perro\nkatt – gato\n", encoding="utf-8")
+    dialog = ImportDialog(storage)
+    dialog.choose_file(path)
+    assert dialog.file is None and dialog.text_edit.toPlainText() == "hund – perro\nkatt – gato\n"
+    assert dialog.found_label.text().startswith("Fant 2 kort")
+    dialog.next_step()
+    assert dialog.new_name_edit.text() == "gloser"  # filnavnet som forslag
+    assert (dialog.source.kind, dialog.source.origin, dialog.source.title) == ("file", str(path), "gloser")
+    dialog.text_edit.clear()
+    assert dialog.text_origin is None  # tømt tekstfelt: ikke lenger fra filen
+
+
+def test_image_goes_to_claude(qapp, storage, tmp_path):
+    path = tmp_path / "side.png"
+    path.write_bytes(png(800, 600))
+    dialog = ImportDialog(storage)
+    dialog.generator = FakeGenerator()
+    dialog.choose_file(path)
+    assert dialog.method_box.currentData() == "claude" and not dialog.method_box.isEnabled()
+    assert dialog.found_label.text().startswith("Claude leser bildet. Anslått kostnad:")
+    run_generation(qapp, dialog)
+    assert dialog.pages.currentIndex() == REVIEW
+    assert dialog.table.isColumnHidden(PAGE)
+
+
+def test_web_page_is_fetched_in_the_background(qapp, storage, server):
+    dialog = ImportDialog(storage)
+    dialog.generator = FakeGenerator()
+    dialog.url_edit.setText(f"{server}/celle")
+    dialog.fetch_url()
+    assert dialog.fetch_button.text() == "Henter …" and not dialog.next_button.isEnabled()
+    wait_for(qapp, dialog.fetch_thread)
+
+    assert dialog.file.kind == "web" and dialog.fetch_button.text() == "Hent"
+    assert "Celle – Wikipedia" in dialog.file_label.text()
+    assert dialog.found_label.text().startswith("Claude leser nettsiden.")
+    run_generation(qapp, dialog)
+    assert (dialog.source.kind, dialog.source.origin) == ("url", f"{server}/celle")
+    assert dialog.new_name_edit.text() == "Cellebiologi"
+
+
+def test_web_error_is_shown(qapp, storage, server, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(dialogs, "warn", lambda parent, title, text: warnings.append(text))
+    dialog = ImportDialog(storage)
+    dialog.url_edit.setText(f"{server}/finnes-ikke")
+    dialog.fetch_url()
+    wait_for(qapp, dialog.fetch_thread)
+    assert "feil 404" in warnings[0]
+    assert dialog.file is None and dialog.url_edit.isEnabled()
+
+
+def test_invalid_address(storage, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(dialogs, "warn", lambda parent, title, text: warnings.append(text))
+    dialog = ImportDialog(storage)
+    dialog.url_edit.setText("hund")
+    dialog.fetch_url()
+    assert warnings and dialog.fetch_thread is None
+
+
+def test_paste_text_url_image_and_file(qapp, storage, server, tmp_path):
+    from PySide6.QtCore import QMimeData, QUrl
+    from PySide6.QtGui import QColor, QImage
+
+    text = QMimeData()
+    text.setText("hund – perro")
+    dialog = ImportDialog(storage)
+    dialog.paste_from(text)
+    assert dialog.text_edit.toPlainText() == "hund – perro"
+
+    url = QMimeData()
+    url.setText(f"{server}/celle")
+    dialog = ImportDialog(storage)
+    dialog.paste_from(url)
+    wait_for(qapp, dialog.fetch_thread)
+    assert dialog.file.kind == "web"
+
+    image = QImage(300, 200, QImage.Format.Format_RGB32)
+    image.fill(QColor("white"))
+    picture = QMimeData()
+    picture.setImageData(image)
+    dialog = ImportDialog(storage)
+    dialog.paste_from(picture)
+    assert dialog.file.kind == "image" and dialog.file.title == "Bilde fra utklippstavlen"
+
+    (tmp_path / "gloser.csv").write_text("hund;perro", encoding="utf-8")
+    copied_file = QMimeData()
+    copied_file.setUrls([QUrl.fromLocalFile(str(tmp_path / "gloser.csv"))])  # «Kopier» i Finder
+    dialog = ImportDialog(storage)
+    dialog.paste_from(copied_file)
+    assert dialog.text_edit.toPlainText() == "hund;perro" and dialog.text_origin is not None
+
+
+def test_main_window_paste_as_cards(qapp, storage, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    seen = []
+
+    def fake_exec(dialog):
+        seen.append(dialog.text_edit.toPlainText())
+        return 0
+
+    monkeypatch.setattr(ImportDialog, "exec", fake_exec)
+    QApplication.clipboard().setText("katt – gato")
+    window = MainWindow(storage)
+    window.paste_as_cards()
+    assert seen == ["katt – gato"]
+    window.close()

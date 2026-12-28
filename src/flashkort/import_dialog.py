@@ -1,10 +1,13 @@
-"""Veiviseren «Les inn»: tekst, PDF eller Word inn, kortforslag ut, og du godkjenner før noe lagres.
+"""Veiviseren «Les inn»: tekst, en fil eller en nettside inn, kortforslag ut, og du godkjenner før noe lagres.
 
 Tre sider i en QStackedWidget:
-1. **Kilde** (SOURCE): lim inn tekst, eller velg eller dra inn en fil (PDF eller
-   Word). Velg om kortene lages med faste regler (uten nett) eller av Claude.
-   - PDF-er går alltid til Claude.
-   - Word: de faste reglene lager kort av tabeller med to kolonner, og Claude lager kort av teksten.
+1. **Kilde** (SOURCE): lim inn tekst, velg eller dra inn en fil, eller hent en
+   nettside. Velg om kortene lages med faste regler (uten nett) eller av Claude.
+   - PDF, bilder og nettsider leses av Claude.
+   - Office (Word, PowerPoint, Excel): de faste reglene lager kort av tabeller
+     med to kolonner, og Claude lager kort av teksten.
+   - Tekstfiler (.txt, .md, .csv, .tsv) legges i tekstfeltet, som innlimt tekst.
+   «Lim inn som kort» (Cmd+Shift+V i hovedvinduet) fyller siden fra utklippstavlen (`paste_from`).
 2. **Arbeid** (WORKING): fremdrift mens Claude lager forslag, i en bakgrunnstråd,
    så vinduet ikke fryser. «Avbryt» stopper etter delen som pågår.
 3. **Gjennomgang** (REVIEW): velg kortstokk (eller en ny), og gå gjennom forslagene
@@ -15,11 +18,13 @@ med forslag (`self.drafts`) og viser den i tabellen. Etter hver endring ryddes
 listen på nytt mot kortstokken, så status og duplikater alltid stemmer.
 """
 
+import tempfile
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QBrush, QColor, QKeySequence, QShortcut
+from PySide6.QtCore import QMimeData, Qt, QThread, Signal
+from PySide6.QtGui import QBrush, QColor, QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -45,12 +50,13 @@ from flashkort.importing.cleanup import clean
 from flashkort.importing.generator import MODEL, Amount, ClaudeGenerator, Generation, GeneratorError, Options, Part
 from flashkort.importing.model import CardDraft, Document, Status
 from flashkort.importing.parsers import SEPARATORS, Format, ParseResult, parse
-from flashkort.importing.pdf import PdfError, read_pdf
-from flashkort.importing.word import WordError, read_word, table_drafts
+from flashkort.importing.sources import FILE_FILTER, SUPPORTED, FileSource, SourceError, load_file, load_web
+from flashkort.importing.web import WebError, fetch, normalize_url
 from flashkort.storage import Deck, Import, Storage
 
 NEW_DECK = None  # data for «Ny kortstokk …» i listen over kortstokker
 RULES, CLAUDE = "rules", "claude"  # måtene å lage kort på
+CLAUDE_ONLY = {"pdf", "image", "web"}  # kilder som bare Claude kan lese
 
 # Sidene i veiviseren
 SOURCE, WORKING, REVIEW = range(3)
@@ -60,6 +66,12 @@ KEEP, FRONT, BACK, PAGE, STATUS = range(5)
 # Status som ikke er «Ny», vises med lysere blekk, og advarsler med rødt.
 STATUS_COLOR = {Status.NEW: theme.art.INK, Status.LONG: theme.art.RIBBON}
 LANGUAGES = ["samme som kilden", "norsk", "engelsk", "spansk", "tysk", "fransk"]
+SOURCE_NOTES = {
+    "pdf": "Claude leser PDF-en og lager kortforslag.",
+    "office": "De faste reglene lager kort av tabeller med to kolonner. Claude lager kort av teksten.",
+    "image": "Claude leser bildet og lager kortforslag.",
+    "web": "Claude lager kortforslag av teksten på siden.",
+}
 
 # Tråder som fortsatt jobber etter at dialogen er lukket. Python må holde på dem
 # til de er ferdige, ellers krasjer Qt når trådobjektet slettes mens tråden kjører.
@@ -75,11 +87,11 @@ def _from_display(text: str) -> str:
     return text.replace(" ¶ ", "\n").replace("¶", "\n")
 
 
-def _file_size(size: int) -> str:
-    """«340 kB» eller «2,1 MB»."""
-    if size < 1_000_000:
-        return f"{max(1, round(size / 1000))} kB"
-    return f"{size / 1_000_000:.1f}".replace(".", ",") + " MB"
+def _keep_alive(thread: QThread) -> None:
+    """Start tråden, og hold på den til den er ferdig (se _running_threads)."""
+    _running_threads.add(thread)
+    thread.finished.connect(lambda: _running_threads.discard(thread))
+    thread.start()
 
 
 class GenerationThread(QThread):
@@ -108,6 +120,28 @@ class GenerationThread(QThread):
             self.succeeded.emit(result)
 
 
+class TaskThread(QThread):
+    """Kjører `task()` i bakgrunnen, f.eks. henting av en nettside. Feil av typene
+    i `errors` har meldinger til brukeren. Andre feil vises som «Uventet feil»."""
+
+    succeeded = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, task: Callable[[], object], errors: tuple[type[Exception], ...]):
+        super().__init__()
+        self.task, self.errors = task, errors
+
+    def run(self) -> None:
+        try:
+            result = self.task()
+        except self.errors as error:
+            self.failed.emit(str(error))
+        except Exception as error:  # noqa: BLE001
+            self.failed.emit(f"Uventet feil: {error}")
+        else:
+            self.succeeded.emit(result)
+
+
 class ImportDialog(QDialog):
     def __init__(self, storage: Storage, selected_deck_id: int | None = None, parent=None):
         super().__init__(parent)
@@ -117,16 +151,15 @@ class ImportDialog(QDialog):
         self.parsed = ParseResult([], Format.LINES)
         self.rule_drafts: list[CardDraft] = []  # det de faste reglene fant
         self.parts: list[Part] = []  # det Claude skal lese
-        self.file_path: Path | None = None  # valgt PDF eller Word-fil
-        self.file_kind = ""  # "pdf" eller "word"
-        self.file_title = ""
-        self.table_cards: list[CardDraft] = []  # Word: kort fra tabeller med to kolonner
+        self.file: FileSource | None = None  # valgt fil eller hentet nettside (vises i stedet for tekstfeltet)
+        self.text_origin: FileSource | None = None  # tekstfilen som ble lagt i tekstfeltet
         self.source = Import(kind="paste", method="rules")  # lagres sammen med kortene
         self.thread: GenerationThread | None = None
+        self.fetch_thread: TaskThread | None = None
         self.saved_deck: Deck | None = None  # hovedvinduet leser denne etterpå
         self.setWindowTitle("Les inn")
         self.resize(1000, 760)
-        self.setAcceptDrops(True)  # dra en PDF eller Word-fil inn i vinduet
+        self.setAcceptDrops(True)  # dra en fil inn i vinduet
 
         self.pages = QStackedWidget()
         self.pages.addWidget(self._source_page())
@@ -146,14 +179,21 @@ class ImportDialog(QDialog):
         heading.setObjectName("heading")
 
         file_button = QPushButton("Velg fil …")
-        file_button.setToolTip("PDF eller Word (.docx). Du kan også dra filen inn i vinduet.")
+        file_button.setToolTip("PDF, Word, PowerPoint, Excel, tekst eller bilde. Du kan også dra filen inn i vinduet.")
         file_button.clicked.connect(self._ask_for_file)
-        self.remove_file_button = QPushButton("Fjern filen")
+        self.remove_file_button = QPushButton("Fjern")
+        self.remove_file_button.setToolTip("Tilbake til tekstfeltet")
         self.remove_file_button.clicked.connect(self.remove_file)
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("… eller en nettadresse, f.eks. no.wikipedia.org/wiki/Celle")
+        self.url_edit.returnPressed.connect(self.fetch_url)
+        self.fetch_button = QPushButton("Hent")
+        self.fetch_button.clicked.connect(self.fetch_url)
         file_row = QHBoxLayout()
         file_row.addWidget(file_button)
         file_row.addWidget(self.remove_file_button)
-        file_row.addStretch()
+        file_row.addWidget(self.url_edit, stretch=1)
+        file_row.addWidget(self.fetch_button)
 
         self.text_edit = QPlainTextEdit()
         self.text_edit.setPlaceholderText(
@@ -162,7 +202,7 @@ class ImportDialog(QDialog):
         )
         self.text_edit.setTabChangesFocus(True)
         self.text_edit.textChanged.connect(self._update_source)
-        self.file_label = QLabel()  # vises i stedet for tekstfeltet når en fil er valgt
+        self.file_label = QLabel()  # vises i stedet for tekstfeltet når en fil eller nettside er valgt
         self.file_label.setObjectName("fileInfo")
         self.file_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.file_label.setWordWrap(True)
@@ -230,7 +270,7 @@ class ImportDialog(QDialog):
         buttons.addWidget(self.found_label, stretch=1)
         buttons.addWidget(cancel_button)
         buttons.addWidget(self.next_button)
-        for button in (file_button, self.remove_file_button, cancel_button, self.next_button):
+        for button in (file_button, self.remove_file_button, self.fetch_button, cancel_button, self.next_button):
             button.setAutoDefault(False)  # Enter i tekstfeltet skal lage ny linje, ikke trykke en knapp
 
         page = QWidget()
@@ -249,21 +289,24 @@ class ImportDialog(QDialog):
 
     def _update_source(self) -> None:
         """Oppdaterer side 1 etter hver endring: tekst, fil, måte eller valg."""
-        has_file = self.file_path is not None
-        pdf = self.file_kind == "pdf"
-        if pdf and self._method() != CLAUDE:
+        source = self.file
+        claude_only = source is not None and source.kind in CLAUDE_ONLY
+        if claude_only and self._method() != CLAUDE:
             self.method_box.setCurrentIndex(self.method_box.findData(CLAUDE))  # kaller denne metoden igjen
             return
-        self.method_box.setEnabled(not pdf)  # PDF-er kan bare leses av Claude
-        self.source_stack.setCurrentWidget(self.file_label if has_file else self.text_edit)
-        self.remove_file_button.setVisible(has_file)
+        self.method_box.setEnabled(not claude_only)
+        self.source_stack.setCurrentWidget(self.file_label if source else self.text_edit)
+        self.remove_file_button.setVisible(source is not None)
         rules = self._method() == RULES
-        self.rules_options.setVisible(rules and not has_file)  # format og skilletegn gjelder bare innlimt tekst
+        self.rules_options.setVisible(rules and source is None)  # format og skilletegn gjelder bare tekstfeltet
         self.claude_options.setVisible(not rules)
+        text = self.text_edit.toPlainText()
+        if not text.strip():
+            self.text_origin = None  # tekstfeltet er tømt: teksten kommer ikke lenger fra en fil
 
         if rules:
-            if has_file:  # Word: tabeller med to kolonner
-                self.rule_drafts = self.table_cards
+            if source is not None:  # Office: tabeller med to kolonner
+                self.rule_drafts = list(source.table_cards)
                 count = len(self.rule_drafts)
                 self.found_label.setText(
                     f"Fant {count} kort i tabeller med to kolonner." if count else
@@ -272,71 +315,118 @@ class ImportDialog(QDialog):
             else:
                 fmt = self.format_box.currentData()
                 self.separator_box.setEnabled(fmt in (Format.AUTO, Format.LINES))
-                self.parsed = parse(self.text_edit.toPlainText(), fmt, self.separator_box.currentData())
+                self.parsed = parse(text, fmt, self.separator_box.currentData())
                 self.rule_drafts = self.parsed.drafts
                 count = len(self.rule_drafts)
                 self.found_label.setText(f"Fant {count} kort: {self.parsed.describe()}." if count
-                                         else "Lim inn tekst, eller velg en fil.")
+                                         else "Lim inn tekst, velg en fil eller hent en nettside.")
             self.next_button.setText("Neste")
             self.next_button.setEnabled(count > 0)
             return
 
-        if not has_file:
-            self.parts = pipeline.parts_of(Document(kind="paste", text=self.text_edit.toPlainText()))
+        self.parts = list(source.parts) if source else pipeline.parts_of(Document(kind="paste", text=text))
         if self.parts:
-            what = {"pdf": f"{self.parts[-1].last_page} sider", "word": "dokumentet"}.get(self.file_kind, "teksten")
+            if source is None:
+                what = "teksten"
+            elif source.kind == "pdf":
+                what = f"{self.parts[-1].last_page} sider"
+            else:
+                what = {"office": "dokumentet", "image": "bildet", "web": "nettsiden"}[source.kind]
             pieces = f" i {len(self.parts)} deler" if len(self.parts) > 1 else ""
             cost = pipeline.format_cost(pipeline.estimate(self.parts).cost_usd)
             self.found_label.setText(f"Claude leser {what}{pieces}. Anslått kostnad: {cost}.")
         else:
-            self.found_label.setText("Fant ingen tekst." if has_file else "Lim inn tekst, eller velg en fil.")
+            self.found_label.setText("Fant ingen tekst." if source else
+                                     "Lim inn tekst, velg en fil eller hent en nettside.")
         self.next_button.setText("Lag kortforslag")
         self.next_button.setEnabled(bool(self.parts))
 
     def _ask_for_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Velg fil", str(Path.home()),
-                                              "PDF og Word (*.pdf *.docx)")
+        path, _ = QFileDialog.getOpenFileName(self, "Velg fil", str(Path.home()), FILE_FILTER)
         if path:
             self.choose_file(Path(path))
 
-    def choose_file(self, path: Path) -> None:
-        """Les en PDF eller Word-fil og vis den i stedet for tekstfeltet."""
-        suffix = path.suffix.lower()
-        size = _file_size(path.stat().st_size) if path.exists() else ""
+    def choose_file(self, path: Path, title: str = "") -> None:
+        """Les en fil. Tekstfiler havner i tekstfeltet, andre filer vises i stedet for det.
+        `title` overstyrer tittelen (f.eks. for et bilde fra utklippstavlen)."""
         try:
-            if suffix == ".pdf":
-                title, pages = read_pdf(path)
-                parts = pipeline.parts_of(Document(kind="file", path=path))
-                table_cards: list[CardDraft] = []
-                kind = "pdf"
-                details = f"{pages} sider · {size}\n\nClaude leser PDF-en og lager kortforslag."
-            elif suffix == ".docx":
-                word = read_word(path)
-                title = word.title
-                parts = pipeline.parts_of(Document(kind="file", sections=word.sections))
-                table_cards = table_drafts(word.tables)
-                kind = "word"
-                words = f"{word.words:,}".replace(",", " ")  # 12 345 (bare tallet: «2,1 MB» skal beholde kommaet)
-                tables = f"{len(word.tables)} tabell" + ("er" if len(word.tables) != 1 else "")
-                details = (f"{words} ord · {tables} · {size}\n\n"
-                           "De faste reglene lager kort av tabeller med to kolonner. Claude lager kort av teksten.")
-            else:
-                dialogs.warn(self, "Filtypen støttes ikke", "Velg en PDF eller et Word-dokument (.docx).")
-                return
-        except (PdfError, WordError) as error:
+            source = load_file(path)
+        except SourceError as error:
             dialogs.warn(self, f"Kunne ikke lese {path.name}", str(error))
             return
-        self.file_path, self.file_kind, self.file_title = path, kind, title
-        self.parts, self.table_cards = parts, table_cards
-        self.file_label.setText(f"{path.name}\n{details}")
-        # Word med tabeller: de faste reglene først (uten nett). Ellers Claude.
-        self.method_box.setCurrentIndex(self.method_box.findData(RULES if table_cards else CLAUDE))
+        if title:
+            source = replace(source, title=title)
+        if source.kind == "text":
+            self.remove_file()
+            self.text_edit.setPlainText(source.text)
+            self.text_origin = source  # etter setPlainText, som kan nullstille den
+            return
+        self._show_source(source, Path(path).name)
+
+    def _show_source(self, source: FileSource, name: str) -> None:
+        self.file = source
+        self.parts = list(source.parts)
+        where = f"{source.title}\n{source.origin}" if source.kind == "web" else name
+        self.file_label.setText(f"{where}\n{source.summary}\n\n{SOURCE_NOTES[source.kind]}")
+        # Office med tabeller: de faste reglene først (uten nett). Ellers Claude.
+        self.method_box.setCurrentIndex(self.method_box.findData(RULES if source.table_cards else CLAUDE))
         self._update_source()
 
     def remove_file(self) -> None:
-        self.file_path, self.file_kind, self.file_title = None, "", ""
-        self.parts, self.table_cards = [], []
+        self.file = None
+        self.parts = []
         self._update_source()
+
+    def fetch_url(self) -> None:
+        """Hent nettsiden i adressefeltet, i bakgrunnen."""
+        if self.fetch_thread is not None:
+            return
+        url = normalize_url(self.url_edit.text())
+        if url is None:
+            dialogs.warn(self, "Ugyldig adresse", "Skriv en nettadresse, f.eks. no.wikipedia.org/wiki/Celle.")
+            return
+        self._set_fetching(True)
+        self.found_label.setText(f"Henter {url} …")
+        self.fetch_thread = TaskThread(lambda: load_web(fetch(url)), (WebError, SourceError))
+        self.fetch_thread.succeeded.connect(self._on_fetched)
+        self.fetch_thread.failed.connect(self._on_fetch_failed)
+        _keep_alive(self.fetch_thread)
+
+    def _set_fetching(self, busy: bool) -> None:
+        self.url_edit.setEnabled(not busy)
+        self.fetch_button.setEnabled(not busy)
+        self.fetch_button.setText("Henter …" if busy else "Hent")
+        self.next_button.setEnabled(not busy)
+
+    def _on_fetched(self, source: FileSource) -> None:
+        self.fetch_thread = None
+        self._set_fetching(False)
+        self._show_source(source, Path(source.origin).name)
+
+    def _on_fetch_failed(self, message: str) -> None:
+        self.fetch_thread = None
+        self._set_fetching(False)
+        self._update_source()
+        dialogs.warn(self, "Kunne ikke hente siden", message)
+
+    def paste_from(self, mime: QMimeData) -> None:
+        """«Lim inn som kort»: en fil, et bilde, en nettadresse eller tekst fra utklippstavlen."""
+        files = [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
+        if files:
+            self.choose_file(Path(files[0]))
+            return
+        if mime.hasImage():
+            image = QImage(mime.imageData())
+            path = Path(tempfile.mkdtemp(prefix="flashkort-")) / "utklipp.png"
+            if not image.isNull() and image.save(str(path), "PNG"):
+                self.choose_file(path, title="Bilde fra utklippstavlen")
+                return
+        text = mime.text().strip()
+        if text.lower().startswith(("http://", "https://")) and normalize_url(text):
+            self.url_edit.setText(text)
+            self.fetch_url()
+        elif text:
+            self.text_edit.setPlainText(text)
 
     def dragEnterEvent(self, event) -> None:
         if self.pages.currentIndex() == SOURCE and self._dropped_file(event):
@@ -350,12 +440,20 @@ class ImportDialog(QDialog):
     @staticmethod
     def _dropped_file(event) -> Path | None:
         urls = event.mimeData().urls()
-        if len(urls) == 1 and urls[0].isLocalFile() and urls[0].toLocalFile().lower().endswith((".pdf", ".docx")):
+        if len(urls) == 1 and urls[0].isLocalFile() and urls[0].toLocalFile().lower().endswith(SUPPORTED):
             return Path(urls[0].toLocalFile())
         return None
 
+    def _origin(self) -> tuple[str, str, str]:
+        """(kind, opphav, tittel) for innlesingen: nettside, fil, tekstfil eller innlimt tekst."""
+        source = self.file or self.text_origin
+        if source is None:
+            return "paste", "", ""
+        kind = "url" if source.origin.lower().startswith(("http://", "https://")) else "file"
+        return kind, source.origin, source.title
+
     def _suggest_new_deck(self, name: str) -> None:
-        """En fil er som regel et nytt tema: velg «Ny kortstokk …» med et forslag til navn."""
+        """En fil eller nettside er som regel et nytt tema: velg «Ny kortstokk …» med et forslag til navn."""
         self.deck_box.setCurrentIndex(self.deck_box.findData(NEW_DECK))
         if not self.new_name_edit.text().strip():
             self.new_name_edit.setText(name)
@@ -364,11 +462,10 @@ class ImportDialog(QDialog):
         if not self.next_button.isEnabled():
             return
         if self._method() == RULES:
-            if self.file_path is not None:
-                self.source = Import(kind="file", method="rules", origin=str(self.file_path), title=self.file_title)
-                self._suggest_new_deck(self.file_title)
-            else:
-                self.source = Import(kind="paste", method="rules")
+            kind, origin, title = self._origin()
+            self.source = Import(kind=kind, method="rules", origin=origin, title=title)
+            if kind != "paste":
+                self._suggest_new_deck(title)
             self.show_review(self.rule_drafts)
         else:
             self.start_generation()
@@ -423,10 +520,7 @@ class ImportDialog(QDialog):
         self.thread.progress.connect(self._on_progress)
         self.thread.succeeded.connect(self._on_generated)
         self.thread.failed.connect(self._on_failed)
-        _running_threads.add(self.thread)
-        thread = self.thread
-        self.thread.finished.connect(lambda: _running_threads.discard(thread))
-        self.thread.start()
+        _keep_alive(self.thread)
 
     def stop_generation(self) -> None:
         if self.thread is not None:
@@ -450,16 +544,11 @@ class ImportDialog(QDialog):
             details = "\n".join(generation.warnings)
             dialogs.warn(self, "Ingen kortforslag", "Claude laget ingen kort." + (f"\n\n{details}" if details else ""))
             return
-        self.source = Import(
-            kind="file" if self.file_path else "paste",
-            method=MODEL,
-            origin=str(self.file_path) if self.file_path else "",
-            title=self.file_title,
-            input_tokens=generation.input_tokens,
-            output_tokens=generation.output_tokens,
-        )
-        if self.file_path is not None:  # foreslå en ny kortstokk med navnet Claude foreslo
-            self._suggest_new_deck(generation.deck_name or self.file_title)
+        kind, origin, title = self._origin()
+        self.source = Import(kind=kind, method=MODEL, origin=origin, title=title,
+                             input_tokens=generation.input_tokens, output_tokens=generation.output_tokens)
+        if kind != "paste":  # foreslå en ny kortstokk med navnet Claude foreslo
+            self._suggest_new_deck(generation.deck_name or title)
         elif self.deck_box.currentData() is NEW_DECK and not self.new_name_edit.text().strip():
             self.new_name_edit.setText(generation.deck_name)
         tokens = f"{generation.input_tokens + generation.output_tokens:,}".replace(",", " ")  # 12 345
@@ -631,13 +720,18 @@ class ImportDialog(QDialog):
         self.accept()
 
     def done(self, result: int) -> None:
-        """Lukkes dialogen mens Claude jobber, stoppes tråden etter delen som pågår,
-        og svaret kastes. Tråden blir liggende i `_running_threads` til den er ferdig."""
+        """Lukkes dialogen mens Claude jobber eller en side hentes, stoppes tråden så
+        snart den kan, og svaret kastes. Tråden blir liggende i `_running_threads`
+        til den er ferdig."""
         if self.thread is not None:
             self.thread.requestInterruption()
             for signal in (self.thread.progress, self.thread.succeeded, self.thread.failed):
                 signal.disconnect()
             self.thread = None
+        if self.fetch_thread is not None:
+            for signal in (self.fetch_thread.succeeded, self.fetch_thread.failed):
+                signal.disconnect()
+            self.fetch_thread = None
         super().done(result)
 
     def _on_ctrl_return(self) -> None:

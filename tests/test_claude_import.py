@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import anthropic
 import httpx2
 import pytest
+from helpers import make_pdf
 from pydantic import ValidationError
-from pypdf import PdfWriter
 
 from flashkort.importing import apikey, pipeline
 from flashkort.importing.generator import (
@@ -26,18 +26,6 @@ from flashkort.importing.generator import (
 )
 from flashkort.importing.model import CardDraft, Document
 from flashkort.importing.pdf import PdfError, read_pdf, split_pdf
-
-
-def make_pdf(path, pages: int, title: str = ""):
-    writer = PdfWriter()
-    for _ in range(pages):
-        writer.add_blank_page(width=200, height=200)
-    if title:
-        writer.add_metadata({"/Title": title})
-    with open(path, "wb") as file:
-        writer.write(file)
-    return path
-
 
 # --- Nøkkelen ---
 

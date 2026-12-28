@@ -3,7 +3,7 @@
 ## Om prosjektet
 Privat flashkort-app som kjører lokalt på Mac-en. Python med Qt-grensesnitt. Bare til eget bruk: ingen sky, ingen brukerkontoer, alle data lagres lokalt. Unntak (2026-12-27): når brukeren ber om kortforslag, sendes PDF-en eller teksten til Claude API (se `ROADMAP.md`).
 
-**Status (2026-12-27):** du kan lage, redigere og slette kortstokker og kort, og øve med «Kunne / Kunne ikke». Du kan også øve bare på kortene du bommet på, rette kort midt i en runde og se statistikk (streak, kort øvd, kort laget). Appen har et pikselert tema, «Studerkammeret». Med «Les inn» kan du lime inn lister og lage mange kort på én gang, eller få kortforslag fra en PDF, et Word-dokument eller tekst med Claude Haiku 5.5. Tabeller med to kolonner i Word blir kort uten nett. Dette er fase 0–3 i `ROADMAP.md`. Claude-delen er ikke prøvd mot det ekte API-et ennå. 163 tester går gjennom.
+**Status (2026-12-28):** du kan lage, redigere og slette kortstokker og kort, og øve med «Kunne / Kunne ikke». Du kan også øve bare på kortene du bommet på, rette kort midt i en runde og se statistikk (streak, kort øvd, kort laget). Appen har et pikselert tema, «Studerkammeret». Med «Les inn» kan du lage mange kort på én gang fra innlimte lister, filer (PDF, Word, PowerPoint, Excel, tekst, bilder), nettsider og utklippstavlen. Tabeller med to kolonner blir kort uten nett, og resten lager Claude Haiku 5.5 forslag av. Dette er fase 0–4 i `ROADMAP.md`. Claude-delen er ikke prøvd mot det ekte API-et ennå. 190 tester går gjennom.
 
 ## Arbeidsregler for Claude
 - **Hold denne filen oppdatert.** Når noe viktig bestemmes eller endres (formål, funksjoner, stack, mappestruktur, kommandoer, konvensjoner, kjente fallgruver), oppdater relevant seksjon her i samme arbeidsøkt.
@@ -19,7 +19,8 @@ Privat flashkort-app som kjører lokalt på Mac-en. Python med Qt-grensesnitt. B
 - `pyside6-essentials` (6.12): Qt for Python. Bare grunnmodulene (QtCore, QtGui, QtWidgets, QtTest), mye mindre enn hele `pyside6`. Importeres som `PySide6`.
 - `anthropic` (2.25): Claude API-et, for kortforslag. Bruker `httpx2`, ikke `httpx`.
 - `pypdf`: sidetall, tittel og oppdeling av PDF-er (Claude leser selve PDF-en).
-- `docxreader[word]`: brukerens eget prosjekt (`~/Dev/docxreader`), lagt til som lokal, redigerbar avhengighet (`[tool.uv.sources]`). Den leser Word-filer med python-docx. Endringer i docxreader slår rett igjennom.
+- `docxreader[word,pptx,xlsx]`: brukerens eget prosjekt (`~/Dev/docxreader`), lagt til som lokal, redigerbar avhengighet (`[tool.uv.sources]`). Den leser Word, PowerPoint og Excel (python-docx, python-pptx, openpyxl), og gjør HTML om til tekst (`htmltext`, standardbiblioteket). Endringer i docxreader slår rett igjennom.
+- `pillow`: skalerer ned bilder før de sendes til Claude.
 - Utseendet: Qt Widgets med stilark (QSS) og stilen Fusion, pikselgrafikk som PNG og to pikselfonter fra Google Fonts (SIL Open Font License, lisensene ligger ved siden av fontene).
 - SQLite via `sqlite3` i standardbiblioteket.
 - `pytest` (dev) for tester.
@@ -66,10 +67,15 @@ Slik virker det:
     - Du velger antall (få / middels / mange), språk og fokus.
     - Før du sender, vises et anslag over kostnaden. Under kjøringen vises en fremdriftslinje, og «Avbryt» stopper etter delen som pågår.
     - I gjennomgangen ser du sidenummeret og et kildeutdrag (verktøytips). For en PDF foreslås en ny kortstokk med navnet Claude foreslo.
-  - **Word (.docx):** «Velg fil …» tar også Word, og filen kan dras inn i vinduet.
-    - Med «faste regler» blir tabeller med to kolonner til kort. Første rad er krysset bort som «Overskrift?», og sammenslåtte mellomtitler hoppes over.
-    - Med Claude sendes teksten, delt ved overskriftene. Er det tabeller i filen, er «faste regler» valgt først, ellers Claude.
-  - For filer foreslås en ny kortstokk med tittelen, eller med navnet Claude foreslo.
+  - **Filer:** «Velg fil …», eller dra filen inn i veiviseren eller hovedvinduet.
+    - **Office (Word, PowerPoint, Excel):** med «faste regler» blir tabeller med to kolonner til kort. Første rad er krysset bort som «Overskrift?», og sammenslåtte mellomtitler hoppes over. Med Claude sendes teksten, delt ved overskriftene (lysbilder og ark er overskrifter). Er det tabeller i filen, er «faste regler» valgt først, ellers Claude.
+    - **Tekstfiler (.txt, .md, .csv, .tsv)** legges i tekstfeltet, som innlimt tekst. De leses som UTF-8, ellers Windows-1252.
+    - **Bilder (.png, .jpg, .gif, .webp)** går til Claude. De skaleres ned til 1 568 piksler og snus riktig vei.
+  - **Nettsider:** skriv eller lim inn en adresse og trykk «Hent» (siden hentes i bakgrunnen).
+    - Bare artikkelteksten brukes, uten menyer, redigeringslenker, fotnoter og avsnitt som «Eksterne lenker».
+    - Peker adressen på en PDF, lastes den ned og leses som PDF.
+  - **«Lim inn som kort»** (Cmd+Shift+V i hovedvinduet) åpner veiviseren med det som ligger på utklippstavlen: en kopiert fil, et bilde, en nettadresse (hentes med en gang) eller tekst.
+  - For filer og nettsider foreslås en ny kortstokk med tittelen, eller med navnet Claude foreslo.
   - Hver innlesing lagres i `imports`, med forbruket hos Claude.
   - **API-nøkkelen** ligger i macOS-nøkkelringen (tjeneste `flashkort`, konto `anthropic-api-key`). Den legges inn med `security add-generic-password -s flashkort -a anthropic-api-key -w` i Terminal. `ANTHROPIC_API_KEY` i miljøet går foran.
 - Ikke laget ennå: flytte kort til en annen stokk, slette kort midt i en runde, søk, statistikk per kortstokk, og repetisjon over flere dager (SM-2/FSRS).
@@ -93,7 +99,17 @@ Slik virker det:
     - `cleanup.py`: `normalize`, `key` og `clean(drafts, existing_fronts)`. Duplikat = samme forside (`casefold`, så også æøå) som et kort i kortstokken.
     - `parsers.py`: `parse(text, fmt, separator) -> ParseResult` (forslag, format, skilletegn, `describe()`). `Format` er AUTO, LINES, BLOCKS og QA. Gjetting: Q/A hvis de fleste linjene er merket, ellers skilletegnet som finnes i minst 60 % av linjene, ellers blokker (minst to, skilt av tomme linjer).
     - `apikey.py`: `api_key()` henter nøkkelen fra miljøet eller nøkkelringen (`security find-generic-password`), ellers `MissingApiKey` med en forklaring.
-    - `word.py`: `read_word(path) -> WordDocument` (tittel, `sections` delt ved overskriftene, `tables` med rå celler, antall ord), lest med `docxreader.readers.load_document`. `table_drafts(tables)` gir kort fra tabeller med to kolonner. Feil gir `WordError`.
+    - `sources.py`: én inngang for alle kildene.
+      - `load_file(path) -> FileSource` har `kind` (pdf, office, text, image eller web), `title`, `summary`, `origin`, `parts`, `table_cards` og `text`.
+      - `load_web(page)` gjør en hentet nettside om til en `FileSource`.
+      - `SUPPORTED`, `FILE_FILTER`, `read_text_file`, `file_size` og `spaced` hører også hjemme her. Feil gir `SourceError`.
+    - `office.py`: `read_office(path) -> OfficeDocument` (tittel, `sections` delt ved overskriftene, `tables` med rå celler, antall ord), lest med docxreader. Excel-tabellene hentes fra `TABLE_READERS`, for tekstversjonen har en ekstra «Rad»-kolonne. `table_drafts(tables)` gir kort fra tabeller med to kolonner. Feil gir `OfficeError`.
+    - `images.py`: `prepare_image(data) -> PreparedImage`. Bildet snus riktig vei (EXIF), skaleres til høyst 1 568 piksler, og blir JPEG eller PNG under 4 MB. Feil gir `ImageError`.
+    - `web.py`:
+      - `normalize_url` og `fetch(url) -> WebPage`, med `urllib` og en generisk User-Agent.
+      - `clean_html` er en HTML-renser som tar `mw-content-text`, `<main>`, `<article>` eller `<body>`, og dropper `SKIP_TAGS` og `NOISE_CLASSES`.
+      - `page_sections` deler teksten ved overskriftene og dropper `NOISE_HEADINGS`.
+      - PDF-adresser lastes ned til en midlertidig fil. Feil gir `WebError`.
     - `pdf.py`: `read_pdf` gir tittel og sidetall, og `split_pdf` deler i `PdfPart`-er på høyst 20 sider og 24 MB. En bit som blir for stor, halveres. Feil gir `PdfError` med norsk melding.
     - `generator.py`: `ClaudeGenerator.generate(part, options) -> Generation`.
       - `MODEL = "claude-haiku-5-5"` og `PRICE_PER_MILLION`.
@@ -128,13 +144,14 @@ Slik virker det:
   - `screenshots.py`: skjermbilder av alle skjermene og dialogene med eksempeldata, lagret i `build/skjermbilder/`. «Les inn» med PDF vises med falske forslag, så det koster ingenting.
   - `try_generator.py`: prøver kortlageren mot det ekte API-et på en PDF eller tekstfil, og skriver ut kortene og kostnaden. Den viser anslaget og spør før den sender.
 - `tests/`:
-  - `conftest.py`: `qapp`-fixturen og `QT_QPA_PLATFORM=offscreen`.
+  - `conftest.py`: `qapp`-fixturen, `QT_QPA_PLATFORM=offscreen`, og `server`, en lokal nettserver med faste sider (testene går aldri ut på nett).
+  - `helpers.py`: `make_pdf`, `make_docx`, `png` og testartikkelen `ARTICLE`, som brukes av flere testfiler.
   - `test_storage.py`, inkludert migreringer og oppgradering fra versjon 1.
   - `test_session.py`.
   - `test_importing.py`: rydding og lagring i «Les inn».
   - `test_parsers.py`: formatene og gjettingen.
   - `test_import_dialog.py`: veiviseren, også PDF-flyten med en falsk kortlager og en ekte bakgrunnstråd.
-  - `test_word.py`: Word med ekte .docx-filer, laget i testen. Her ligger **kontrakttesten** mot docxreader (`test_docxreader_contract`): overskriftsnivåer og rå tabellceller.
+  - `test_office.py`: Word med ekte .docx-filer, laget i testen. Her ligger **kontrakttesten** mot docxreader (`test_docxreader_contract`): overskriftsnivåer og rå tabellceller.
   - `test_claude_import.py`: nøkkelen, PDF-oppdelingen, kortlageren med en falsk klient (forespørselen, advarsler og feilmeldinger) og rørledningen. **Ingen tester kaller API-et.**
   - `test_stats.py`: streak-tilfeller og `collect`.
   - `test_theme.py`: stilarket kan leses uten advarsler, alle bildene finnes, Retina-filene brukes riktig, og vinduet holder størrelsen. Fixturen `themed` legger temaet på og fjerner det etterpå. De andre GUI-testene kjører uten tema.
@@ -199,6 +216,9 @@ Slik virker det:
 - Skjulte widgets teller ikke i et oppsett, men synlige gjør det, også før første runde. `StudyView` skjuler derfor tilstandsknappene i `__init__`. Ellers ville alle sju stått på én linje og gjort vinduet bredere enn 1100.
 - `QTableWidget.itemChanged` sendes også når koden selv fyller tabellen. `ImportDialog._fill_table` bruker derfor `blockSignals(True)` mens den fyller, ellers ville hver rad utløst en ny rydding.
 - Radhøyden i `QTableWidget` følger ikke fonten i stilarket. `DeckEditorDialog` setter den selv etter `ensurePolished()`.
+- Wikipedia legger språklisten (200 lenker), «[rediger]» og fotnotetall inne i `<main>`. Derfor bruker `clean_html` `mw-content-text` og en liste med støyklasser i stedet for bare `<main>`. Testet mot en ekte side 2026-12-28: 2 519 ord ble 1 725.
+- En pytest-fixture som importeres fra en annen testfil, gir F811 i ruff og er skjør. Felles fixturer skal ligge i `conftest.py`, og felles hjelpere i `tests/helpers.py`.
+- `ThreadingHTTPServer.serve_forever()` sjekker bare hvert halve sekund om den skal stoppe. I tester må den få `poll_interval=0.02`, ellers bruker hver test et halvt sekund på å stenge serveren.
 - docxreader er en redigerbar avhengighet. En endring der slår rett igjennom i flashkort, så kjør testene her etter endringer der. Kontrakttesten fanger det flashkort bruker.
 - python-docx: `cell.merge(...)` slår sammen teksten i cellene. I tester må cellene flettes først og få tekst etterpå, ellers blir det «Dyr\nDyr».
 - `anthropic` 2.x bruker `httpx2`. I tester lages API-feil med `httpx2.Request` og `httpx2.Response`, for eksempel `anthropic.RateLimitError("…", response=httpx2.Response(429, request=…), body=None)`.
@@ -230,5 +250,5 @@ Slik virker det:
 ## Åpne spørsmål
 - Utseende videre? Mulige neste steg: animasjon når kortet snus, lyd (krever `pyside6-addons` eller `afplay`), flere gjenstander på pulten, eller et eget appikon.
 - GitHub? I så fall som **privat** repo.
-- **Innlesing (2026-12-28):** følg `ROADMAP.md`. Fase 0–3 er ferdige. Claude-delen er testet uten nett, men ikke prøvd mot det ekte API-et. Nøkkelen ligger i nøkkelringen (2026-12-28). Spør før et ekte kall, selv om det koster lite. Neste er fase 4: andre filer, nettsider og utklippstavlen. docxreader gjenbrukes til Word etter små endringer der (beslutning 5 i roadmapen), og endringene gjøres først i fase 3.
+- **Innlesing (2026-12-28):** følg `ROADMAP.md`. Fase 0–4 er ferdige. Claude-delen er testet uten nett, men ikke prøvd mot det ekte API-et. Nøkkelen ligger i nøkkelringen (2026-12-28). Spør før et ekte kall, selv om det koster lite. Neste er fase 5: innboks, kommandolinje og Snarveier.
 - Andre funksjoner? Kandidater: statistikk per kortstokk eller over tid (graf), flytte kort mellom stokker, slette kort midt i øvingen og repetisjonsalgoritme (SM-2/FSRS) basert på `reviews`. (Import fra CSV er med i roadmapen.)

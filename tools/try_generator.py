@@ -2,11 +2,12 @@
 noen øre for en vanlig PDF), så skriptet viser anslaget og spør før det sender noe.
 
     uv run python tools/try_generator.py notater.pdf
-    uv run python tools/try_generator.py notater.docx
-    uv run python tools/try_generator.py notater.txt --antall få --språk engelsk
+    uv run python tools/try_generator.py forelesning.pptx --antall få --språk engelsk
+    uv run python tools/try_generator.py https://no.wikipedia.org/wiki/Celle_(biologi)
     uv run python tools/try_generator.py notater.pdf --ja          # ikke spør
 
-Nøkkelen hentes fra nøkkelringen (se flashkort/importing/apikey.py).
+Tar alle kildene «Les inn» tar: PDF, Word, PowerPoint, Excel, tekstfiler, bilder og
+nettadresser. Nøkkelen hentes fra nøkkelringen (se flashkort/importing/apikey.py).
 Ingenting lagres i databasen.
 """
 
@@ -17,20 +18,15 @@ from pathlib import Path
 from flashkort.importing import pipeline
 from flashkort.importing.generator import MODEL, Amount, ClaudeGenerator, GeneratorError, Options
 from flashkort.importing.model import Document
-from flashkort.importing.pdf import PdfError
-from flashkort.importing.word import WordError, read_word
-
-
-def spaced(n: int) -> str:
-    return f"{n:,}".replace(",", " ")  # 103 400
-
+from flashkort.importing.sources import SourceError, load_file, load_web, spaced
+from flashkort.importing.web import WebError, fetch, normalize_url
 
 AMOUNTS = {amount.value.lower(): amount for amount in Amount}  # få, middels, mange
 
 
 def main() -> int:
     args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    args.add_argument("fil", type=Path, help="en PDF, et Word-dokument eller en tekstfil")
+    args.add_argument("kilde", help="en fil eller en nettadresse")
     args.add_argument("--antall", choices=AMOUNTS, default="middels")
     args.add_argument("--språk", default="", help="f.eks. engelsk (standard: samme som kilden)")
     args.add_argument("--fokus", default="")
@@ -38,23 +34,21 @@ def main() -> int:
     a = args.parse_args()
 
     try:
-        if a.fil.suffix.lower() == ".pdf":
-            document = Document(kind="file", path=a.fil)
-        elif a.fil.suffix.lower() == ".docx":
-            document = Document(kind="file", sections=read_word(a.fil).sections)
+        if Path(a.kilde).exists() or not (url := normalize_url(a.kilde)):
+            source = load_file(Path(a.kilde))
         else:
-            document = Document(kind="paste", text=a.fil.read_text(encoding="utf-8"))
-        parts = pipeline.parts_of(document)
-    except (PdfError, WordError) as error:
+            source = load_web(fetch(url))
+    except (SourceError, WebError) as error:
         print(error, file=sys.stderr)
         return 1
+    parts = list(source.parts) or pipeline.parts_of(Document(kind="paste", text=source.text))  # tekstfiler
     if not parts:
         print("Fant ingen tekst å sende.", file=sys.stderr)
         return 1
 
     estimate = pipeline.estimate(parts)
-    print(f"{len(parts)} del(er), ca. {spaced(estimate.input_tokens)} tokens inn, modell {MODEL}. "
-          f"Anslått kostnad: {pipeline.format_cost(estimate.cost_usd)}.")
+    print(f"«{source.title}» ({source.summary}): {len(parts)} del(er), ca. {spaced(estimate.input_tokens)} tokens inn, "
+          f"modell {MODEL}. Anslått kostnad: {pipeline.format_cost(estimate.cost_usd)}.")
     if not a.ja and input("Send til Claude? [j/N] ").strip().lower() not in ("j", "ja", "y", "yes"):
         return 0
 
@@ -72,8 +66,8 @@ def main() -> int:
         print(f"{number:3}. {draft.front}{page}\n     → {draft.back}\n     «{draft.source_excerpt}»")
     for warning in result.warnings:
         print(f"Advarsel: {warning}")
-    print(f"\n{len(result.drafts)} kort. Brukte {spaced(result.input_tokens)} tokens inn og {spaced(result.output_tokens)} ut: "
-          f"{pipeline.format_cost(result.cost_usd)} (${result.cost_usd:.4f}).")
+    print(f"\n{len(result.drafts)} kort. Brukte {spaced(result.input_tokens)} tokens inn og "
+          f"{spaced(result.output_tokens)} ut: {pipeline.format_cost(result.cost_usd)} (${result.cost_usd:.4f}).")
     return 0
 
 

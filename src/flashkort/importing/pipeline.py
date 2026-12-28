@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from flashkort.importing.generator import PRICE_PER_MILLION, Generation, Options, Part
+from flashkort.importing.images import TOKENS_PER_IMAGE
 from flashkort.importing.model import CardDraft, Document, Status
 from flashkort.importing.pdf import TOKENS_PER_PAGE, split_pdf
 from flashkort.storage import Card, Deck, Import, Storage
@@ -87,7 +88,8 @@ def estimate(parts: list[Part]) -> Estimate:
     tokens = 0
     for part in parts:
         pages = part.last_page - part.first_page + 1 if part.pdf is not None else 0
-        tokens += PROMPT_TOKENS + pages * TOKENS_PER_PAGE + len(part.text) // 3
+        image = TOKENS_PER_IMAGE if part.image is not None else 0
+        tokens += PROMPT_TOKENS + pages * TOKENS_PER_PAGE + image + len(part.text) // 3
     return Estimate(tokens, math.ceil(tokens * OUTPUT_SHARE))
 
 
