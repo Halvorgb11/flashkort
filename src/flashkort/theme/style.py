@@ -170,8 +170,8 @@ QHeaderView::section {
     padding: 0px 9px;
 }
 
-/* --- «Les inn»: den valgte PDF-en som en papirlapp, og fremdriften --- */
-QLabel#pdfInfo {
+/* --- «Les inn»: den valgte filen som en papirlapp, og fremdriften --- */
+QLabel#fileInfo {
     $nine_field_normal
     color: $ink;
 }

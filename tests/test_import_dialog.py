@@ -2,7 +2,9 @@
 
 import pytest
 from PySide6.QtCore import Qt
+from docx import Document as WordFile
 from test_claude_import import make_pdf
+from test_word import make_docx
 
 from flashkort import dialogs
 from flashkort.import_dialog import BACK, KEEP, NEW_DECK, PAGE, REVIEW, SOURCE, STATUS, ImportDialog
@@ -170,19 +172,19 @@ def pdf(tmp_path):
 
 def test_choosing_a_pdf_switches_to_claude_and_shows_estimate(storage, pdf):
     dialog = ImportDialog(storage)
-    dialog.choose_pdf(pdf)
+    dialog.choose_file(pdf)
     assert dialog.method_box.currentData() == "claude" and not dialog.method_box.isEnabled()
-    assert "celler.pdf" in dialog.pdf_label.text() and "25 sider" in dialog.pdf_label.text()
+    assert "celler.pdf" in dialog.file_label.text() and "25 sider" in dialog.file_label.text()
     assert dialog.found_label.text().startswith("Claude leser 25 sider i 2 deler. Anslått kostnad: ca.")
     assert dialog.next_button.text() == "Lag kortforslag"
-    dialog.remove_pdf()
+    dialog.remove_file()
     assert dialog.method_box.isEnabled() and dialog.source_stack.currentWidget() is dialog.text_edit
 
 
 def test_pdf_flow_creates_new_deck_with_suggested_name(qapp, storage, spansk, pdf):
     dialog = ImportDialog(storage, selected_deck_id=spansk.id)
     dialog.generator = FakeGenerator()
-    dialog.choose_pdf(pdf)
+    dialog.choose_file(pdf)
     dialog.amount_box.setCurrentIndex(dialog.amount_box.findData(Amount.MANY))
     dialog.language_box.setCurrentText("engelsk")
     run_generation(qapp, dialog)
@@ -221,7 +223,7 @@ def test_claude_error_is_shown_and_dialog_goes_back(qapp, storage, pdf, monkeypa
     monkeypatch.setattr(dialogs, "warn", lambda parent, title, text: warnings.append(text))
     dialog = ImportDialog(storage)
     dialog.generator = FakeGenerator(error=GeneratorError("Får ikke kontakt med Claude."))
-    dialog.choose_pdf(pdf)
+    dialog.choose_file(pdf)
     run_generation(qapp, dialog)
     assert warnings == ["Får ikke kontakt med Claude."]
     assert dialog.pages.currentIndex() == SOURCE
@@ -234,6 +236,66 @@ def test_broken_pdf_shows_a_warning(storage, tmp_path, monkeypatch):
     broken = tmp_path / "ødelagt.pdf"
     broken.write_bytes(b"ikke en pdf")
     dialog = ImportDialog(storage)
-    dialog.choose_pdf(broken)
+    dialog.choose_file(broken)
     assert "Kunne ikke lese PDF-en" in warnings[0]
-    assert dialog.pdf_path is None
+    assert dialog.file_path is None
+
+
+# --- Word (fase 3) ---
+
+
+@pytest.fixture
+def docx(tmp_path):
+    return make_docx(tmp_path / "celler.docx")
+
+
+def test_word_tables_become_cards_without_claude(storage, spansk, docx):
+    dialog = ImportDialog(storage, selected_deck_id=spansk.id)
+    dialog.choose_file(docx)
+    assert dialog.method_box.currentData() == "rules" and dialog.method_box.isEnabled()
+    assert dialog.rules_options.isHidden()  # format og skilletegn gjelder bare innlimt tekst
+    assert dialog.found_label.text() == "Fant 5 kort i tabeller med to kolonner."
+    assert "3 tabeller" in dialog.file_label.text()
+
+    dialog.next_step()
+    assert dialog.deck_box.currentData() is NEW_DECK and dialog.new_name_edit.text() == "Celler"
+    assert statuses(dialog) == ["Overskrift?", "Ny", "Ny", "Overskrift?", "Ny"]
+    dialog.save()
+    assert sorted(c.front for c in storage.cards(dialog.saved_deck.id)) == ["DNA", "celle | kammer", "kjerne"]
+    [record] = storage.imports()
+    assert (record.kind, record.method, record.title) == ("file", "rules", "Celler")
+
+
+def test_word_text_can_go_to_claude(qapp, storage, docx):
+    dialog = ImportDialog(storage)
+    dialog.generator = FakeGenerator()
+    dialog.choose_file(docx)
+    dialog.method_box.setCurrentIndex(dialog.method_box.findData("claude"))
+    assert dialog.found_label.text().startswith("Claude leser dokumentet. Anslått kostnad:")
+    assert "## Organeller" in dialog.parts[0].text  # teksten med overskrifter, ikke tabellene alene
+    run_generation(qapp, dialog)
+    assert dialog.pages.currentIndex() == REVIEW
+    assert dialog.new_name_edit.text() == "Cellebiologi"  # navnet Claude foreslo
+    assert dialog.source.title == "Celler" and dialog.source.method == "claude-haiku-5-5"
+
+
+def test_word_without_tables_starts_with_claude(storage, tmp_path):
+    doc = WordFile()
+    doc.add_paragraph("Fotosyntese skjer i kloroplastene.")
+    doc.save(tmp_path / "notat.docx")
+    dialog = ImportDialog(storage)
+    dialog.choose_file(tmp_path / "notat.docx")
+    assert dialog.method_box.currentData() == "claude"
+    dialog.method_box.setCurrentIndex(dialog.method_box.findData("rules"))
+    assert dialog.found_label.text().startswith("Fant ingen tabeller med to kolonner")
+    assert not dialog.next_button.isEnabled()
+
+
+def test_unsupported_file_type(storage, tmp_path, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(dialogs, "warn", lambda parent, title, text: warnings.append(text))
+    (tmp_path / "notat.txt").write_text("hei")
+    dialog = ImportDialog(storage)
+    dialog.choose_file(tmp_path / "notat.txt")
+    assert warnings == ["Velg en PDF eller et Word-dokument (.docx)."]
+    assert dialog.file_path is None

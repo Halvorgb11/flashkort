@@ -41,10 +41,33 @@ def split_text(text: str, max_chars: int = MAX_TEXT_CHARS) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+def pack_sections(sections: tuple[str, ...], max_chars: int = MAX_TEXT_CHARS) -> list[str]:
+    """Slår sammen kapitler (tekst delt ved overskriftene) til biter på høyst max_chars,
+    så en bit ikke slutter midt i et kapittel. Et kapittel som alene er for langt, deles ved avsnitt."""
+    parts: list[str] = []
+    current = ""
+    for section in sections:
+        if len(section) > max_chars:
+            if current:
+                parts.append(current)
+                current = ""
+            parts += split_text(section, max_chars)
+        elif current and len(current) + 2 + len(section) > max_chars:
+            parts.append(current)
+            current = section
+        else:
+            current = f"{current}\n\n{section}" if current else section
+    if current:
+        parts.append(current)
+    return parts
+
+
 def parts_of(document: Document) -> list[Part]:
-    """PDF-en i sidebiter, eller teksten i avsnittsbiter. Gir PdfError for en PDF som ikke kan leses."""
+    """PDF-en i sidebiter, kapitlene (Word) eller teksten i biter. Gir PdfError for en PDF som ikke kan leses."""
     if document.path is not None:
         return [Part(pdf=p.data, first_page=p.first_page, last_page=p.last_page) for p in split_pdf(document.path)]
+    if document.sections:
+        return [Part(text=t) for t in pack_sections(document.sections)]
     return [Part(text=t) for t in split_text(document.text)]
 
 

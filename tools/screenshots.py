@@ -21,6 +21,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 if RETINA:
     os.environ["QT_SCALE_FACTOR"] = "2"  # må settes før Qt starter
 
+from docx import Document as WordFile
 from pypdf import PdfWriter
 from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
@@ -158,7 +159,7 @@ def main() -> None:
     with open(pdf_path, "wb") as file:
         writer.write(file)
     pdf = ImportDialog(storage, spansk.id, parent=window)
-    pdf.choose_pdf(pdf_path)
+    pdf.choose_file(pdf_path)
     shoot(pdf, "13_pdf_valgt")
     pdf.pages.setCurrentIndex(WORKING)
     pdf.progress_bar.setRange(0, 2)
@@ -179,6 +180,24 @@ def main() -> None:
     ))
     shoot(pdf, "15_pdf_gjennomgang")
     pdf.close()
+
+    # Word: en gloseliste i en tabell blir kort uten Claude
+    word_file = WordFile()
+    word_file.add_heading("Spanske gloser", level=0)
+    word_file.add_paragraph("Ord fra kapittel 3: dyr og mat.")
+    glossary = [("Norsk", "Spansk"), ("ku", "la vaca"), ("hest", "el caballo"), ("brød", "el pan"),
+                ("ost", "el queso"), ("vann", "el agua")]
+    table = word_file.add_table(rows=len(glossary), cols=2)
+    for row, (a, b) in zip(table.rows, glossary):
+        row.cells[0].text, row.cells[1].text = a, b
+    word_path = OUT / "gloser.docx"
+    word_file.save(word_path)
+    word = ImportDialog(storage, spansk.id, parent=window)
+    word.choose_file(word_path)
+    shoot(word, "16_word_valgt")
+    word.next_step()
+    shoot(word, "17_word_gjennomgang")
+    word.close()
 
     QTimer.singleShot(0, app.quit)
     print(f"Ferdig: {OUT}")

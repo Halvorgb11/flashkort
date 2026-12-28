@@ -38,6 +38,8 @@ def clean(drafts: list[CardDraft], existing_fronts: list[str]) -> list[CardDraft
         k = key(front)
         if not front or not back:
             status = Status.INVALID
+        elif draft.likely_header:
+            status = Status.HEADER
         elif k in taken:
             status = Status.DUPLICATE
         elif k in seen:

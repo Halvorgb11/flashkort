@@ -1,8 +1,10 @@
-"""Veiviseren «Les inn»: tekst eller PDF inn, kortforslag ut, og du godkjenner før noe lagres.
+"""Veiviseren «Les inn»: tekst, PDF eller Word inn, kortforslag ut, og du godkjenner før noe lagres.
 
 Tre sider i en QStackedWidget:
-1. **Kilde** (SOURCE): lim inn tekst, eller velg eller dra inn en PDF. Velg om
-   kortene lages med faste regler (uten nett) eller av Claude. PDF-er går alltid til Claude.
+1. **Kilde** (SOURCE): lim inn tekst, eller velg eller dra inn en fil (PDF eller
+   Word). Velg om kortene lages med faste regler (uten nett) eller av Claude.
+   - PDF-er går alltid til Claude.
+   - Word: de faste reglene lager kort av tabeller med to kolonner, og Claude lager kort av teksten.
 2. **Arbeid** (WORKING): fremdrift mens Claude lager forslag, i en bakgrunnstråd,
    så vinduet ikke fryser. «Avbryt» stopper etter delen som pågår.
 3. **Gjennomgang** (REVIEW): velg kortstokk (eller en ny), og gå gjennom forslagene
@@ -44,6 +46,7 @@ from flashkort.importing.generator import MODEL, Amount, ClaudeGenerator, Genera
 from flashkort.importing.model import CardDraft, Document, Status
 from flashkort.importing.parsers import SEPARATORS, Format, ParseResult, parse
 from flashkort.importing.pdf import PdfError, read_pdf
+from flashkort.importing.word import WordError, read_word, table_drafts
 from flashkort.storage import Deck, Import, Storage
 
 NEW_DECK = None  # data for «Ny kortstokk …» i listen over kortstokker
@@ -112,15 +115,18 @@ class ImportDialog(QDialog):
         self.generator = ClaudeGenerator()  # testene bytter den ut med en falsk
         self.drafts: list[CardDraft] = []
         self.parsed = ParseResult([], Format.LINES)
+        self.rule_drafts: list[CardDraft] = []  # det de faste reglene fant
         self.parts: list[Part] = []  # det Claude skal lese
-        self.pdf_path: Path | None = None
-        self.pdf_title = ""
+        self.file_path: Path | None = None  # valgt PDF eller Word-fil
+        self.file_kind = ""  # "pdf" eller "word"
+        self.file_title = ""
+        self.table_cards: list[CardDraft] = []  # Word: kort fra tabeller med to kolonner
         self.source = Import(kind="paste", method="rules")  # lagres sammen med kortene
         self.thread: GenerationThread | None = None
         self.saved_deck: Deck | None = None  # hovedvinduet leser denne etterpå
         self.setWindowTitle("Les inn")
         self.resize(1000, 760)
-        self.setAcceptDrops(True)  # dra en PDF inn i vinduet
+        self.setAcceptDrops(True)  # dra en PDF eller Word-fil inn i vinduet
 
         self.pages = QStackedWidget()
         self.pages.addWidget(self._source_page())
@@ -139,15 +145,15 @@ class ImportDialog(QDialog):
         heading = QLabel("Les inn")
         heading.setObjectName("heading")
 
-        pdf_button = QPushButton("Velg PDF …")
-        pdf_button.setToolTip("Eller dra en PDF inn i vinduet")
-        pdf_button.clicked.connect(self._ask_for_pdf)
-        self.remove_pdf_button = QPushButton("Fjern PDF")
-        self.remove_pdf_button.clicked.connect(self.remove_pdf)
-        pdf_row = QHBoxLayout()
-        pdf_row.addWidget(pdf_button)
-        pdf_row.addWidget(self.remove_pdf_button)
-        pdf_row.addStretch()
+        file_button = QPushButton("Velg fil …")
+        file_button.setToolTip("PDF eller Word (.docx). Du kan også dra filen inn i vinduet.")
+        file_button.clicked.connect(self._ask_for_file)
+        self.remove_file_button = QPushButton("Fjern filen")
+        self.remove_file_button.clicked.connect(self.remove_file)
+        file_row = QHBoxLayout()
+        file_row.addWidget(file_button)
+        file_row.addWidget(self.remove_file_button)
+        file_row.addStretch()
 
         self.text_edit = QPlainTextEdit()
         self.text_edit.setPlaceholderText(
@@ -156,13 +162,13 @@ class ImportDialog(QDialog):
         )
         self.text_edit.setTabChangesFocus(True)
         self.text_edit.textChanged.connect(self._update_source)
-        self.pdf_label = QLabel()  # vises i stedet for tekstfeltet når en PDF er valgt
-        self.pdf_label.setObjectName("pdfInfo")
-        self.pdf_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.pdf_label.setWordWrap(True)
+        self.file_label = QLabel()  # vises i stedet for tekstfeltet når en fil er valgt
+        self.file_label.setObjectName("fileInfo")
+        self.file_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.file_label.setWordWrap(True)
         self.source_stack = QStackedWidget()
         self.source_stack.addWidget(self.text_edit)
-        self.source_stack.addWidget(self.pdf_label)
+        self.source_stack.addWidget(self.file_label)
 
         self.method_box = QComboBox()
         self.method_box.addItem("faste regler (uten nett)", RULES)
@@ -224,13 +230,13 @@ class ImportDialog(QDialog):
         buttons.addWidget(self.found_label, stretch=1)
         buttons.addWidget(cancel_button)
         buttons.addWidget(self.next_button)
-        for button in (pdf_button, self.remove_pdf_button, cancel_button, self.next_button):
+        for button in (file_button, self.remove_file_button, cancel_button, self.next_button):
             button.setAutoDefault(False)  # Enter i tekstfeltet skal lage ny linje, ikke trykke en knapp
 
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.addWidget(heading)
-        layout.addLayout(pdf_row)
+        layout.addLayout(file_row)
         layout.addWidget(self.source_stack, stretch=1)
         layout.addLayout(method_row)
         layout.addWidget(self.rules_options)
@@ -242,84 +248,128 @@ class ImportDialog(QDialog):
         return self.method_box.currentData()
 
     def _update_source(self) -> None:
-        """Oppdaterer side 1 etter hver endring: tekst, PDF, måte eller valg."""
-        has_pdf = self.pdf_path is not None
-        if has_pdf and self._method() != CLAUDE:
+        """Oppdaterer side 1 etter hver endring: tekst, fil, måte eller valg."""
+        has_file = self.file_path is not None
+        pdf = self.file_kind == "pdf"
+        if pdf and self._method() != CLAUDE:
             self.method_box.setCurrentIndex(self.method_box.findData(CLAUDE))  # kaller denne metoden igjen
             return
-        self.method_box.setEnabled(not has_pdf)  # PDF-er kan bare leses av Claude
-        self.source_stack.setCurrentWidget(self.pdf_label if has_pdf else self.text_edit)
-        self.remove_pdf_button.setVisible(has_pdf)
+        self.method_box.setEnabled(not pdf)  # PDF-er kan bare leses av Claude
+        self.source_stack.setCurrentWidget(self.file_label if has_file else self.text_edit)
+        self.remove_file_button.setVisible(has_file)
         rules = self._method() == RULES
-        self.rules_options.setVisible(rules)
+        self.rules_options.setVisible(rules and not has_file)  # format og skilletegn gjelder bare innlimt tekst
         self.claude_options.setVisible(not rules)
 
         if rules:
-            fmt = self.format_box.currentData()
-            self.separator_box.setEnabled(fmt in (Format.AUTO, Format.LINES))
-            self.parsed = parse(self.text_edit.toPlainText(), fmt, self.separator_box.currentData())
-            count = len(self.parsed.drafts)
-            self.found_label.setText(f"Fant {count} kort: {self.parsed.describe()}." if count
-                                     else "Lim inn tekst, eller velg en PDF.")
+            if has_file:  # Word: tabeller med to kolonner
+                self.rule_drafts = self.table_cards
+                count = len(self.rule_drafts)
+                self.found_label.setText(
+                    f"Fant {count} kort i tabeller med to kolonner." if count else
+                    "Fant ingen tabeller med to kolonner. Velg Claude for å lage kort av teksten."
+                )
+            else:
+                fmt = self.format_box.currentData()
+                self.separator_box.setEnabled(fmt in (Format.AUTO, Format.LINES))
+                self.parsed = parse(self.text_edit.toPlainText(), fmt, self.separator_box.currentData())
+                self.rule_drafts = self.parsed.drafts
+                count = len(self.rule_drafts)
+                self.found_label.setText(f"Fant {count} kort: {self.parsed.describe()}." if count
+                                         else "Lim inn tekst, eller velg en fil.")
             self.next_button.setText("Neste")
             self.next_button.setEnabled(count > 0)
             return
 
-        if not has_pdf:
+        if not has_file:
             self.parts = pipeline.parts_of(Document(kind="paste", text=self.text_edit.toPlainText()))
         if self.parts:
-            what = f"{self.parts[-1].last_page} sider" if has_pdf else "teksten"
+            what = {"pdf": f"{self.parts[-1].last_page} sider", "word": "dokumentet"}.get(self.file_kind, "teksten")
             pieces = f" i {len(self.parts)} deler" if len(self.parts) > 1 else ""
             cost = pipeline.format_cost(pipeline.estimate(self.parts).cost_usd)
             self.found_label.setText(f"Claude leser {what}{pieces}. Anslått kostnad: {cost}.")
         else:
-            self.found_label.setText("Lim inn tekst, eller velg en PDF.")
+            self.found_label.setText("Fant ingen tekst." if has_file else "Lim inn tekst, eller velg en fil.")
         self.next_button.setText("Lag kortforslag")
         self.next_button.setEnabled(bool(self.parts))
 
-    def _ask_for_pdf(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Velg PDF", str(Path.home()), "PDF (*.pdf)")
+    def _ask_for_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Velg fil", str(Path.home()),
+                                              "PDF og Word (*.pdf *.docx)")
         if path:
-            self.choose_pdf(Path(path))
+            self.choose_file(Path(path))
 
-    def choose_pdf(self, path: Path) -> None:
+    def choose_file(self, path: Path) -> None:
+        """Les en PDF eller Word-fil og vis den i stedet for tekstfeltet."""
+        suffix = path.suffix.lower()
+        size = _file_size(path.stat().st_size) if path.exists() else ""
         try:
-            title, pages = read_pdf(path)
-            parts = pipeline.parts_of(Document(kind="file", path=path))
-        except PdfError as error:
-            dialogs.warn(self, "Kunne ikke lese PDF-en", str(error))
+            if suffix == ".pdf":
+                title, pages = read_pdf(path)
+                parts = pipeline.parts_of(Document(kind="file", path=path))
+                table_cards: list[CardDraft] = []
+                kind = "pdf"
+                details = f"{pages} sider · {size}\n\nClaude leser PDF-en og lager kortforslag."
+            elif suffix == ".docx":
+                word = read_word(path)
+                title = word.title
+                parts = pipeline.parts_of(Document(kind="file", sections=word.sections))
+                table_cards = table_drafts(word.tables)
+                kind = "word"
+                words = f"{word.words:,}".replace(",", " ")  # 12 345 (bare tallet: «2,1 MB» skal beholde kommaet)
+                tables = f"{len(word.tables)} tabell" + ("er" if len(word.tables) != 1 else "")
+                details = (f"{words} ord · {tables} · {size}\n\n"
+                           "De faste reglene lager kort av tabeller med to kolonner. Claude lager kort av teksten.")
+            else:
+                dialogs.warn(self, "Filtypen støttes ikke", "Velg en PDF eller et Word-dokument (.docx).")
+                return
+        except (PdfError, WordError) as error:
+            dialogs.warn(self, f"Kunne ikke lese {path.name}", str(error))
             return
-        self.pdf_path, self.pdf_title, self.parts = path, title, parts
-        self.pdf_label.setText(f"{path.name}\n{pages} sider · {_file_size(path.stat().st_size)}\n\n"
-                               "Claude leser PDF-en og lager kortforslag.")
+        self.file_path, self.file_kind, self.file_title = path, kind, title
+        self.parts, self.table_cards = parts, table_cards
+        self.file_label.setText(f"{path.name}\n{details}")
+        # Word med tabeller: de faste reglene først (uten nett). Ellers Claude.
+        self.method_box.setCurrentIndex(self.method_box.findData(RULES if table_cards else CLAUDE))
         self._update_source()
 
-    def remove_pdf(self) -> None:
-        self.pdf_path, self.pdf_title, self.parts = None, "", []
+    def remove_file(self) -> None:
+        self.file_path, self.file_kind, self.file_title = None, "", ""
+        self.parts, self.table_cards = [], []
         self._update_source()
 
     def dragEnterEvent(self, event) -> None:
-        if self.pages.currentIndex() == SOURCE and self._dropped_pdf(event):
+        if self.pages.currentIndex() == SOURCE and self._dropped_file(event):
             event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:
-        if path := self._dropped_pdf(event):
-            self.choose_pdf(path)
+        if path := self._dropped_file(event):
+            self.choose_file(path)
             event.acceptProposedAction()
 
     @staticmethod
-    def _dropped_pdf(event) -> Path | None:
+    def _dropped_file(event) -> Path | None:
         urls = event.mimeData().urls()
-        if len(urls) == 1 and urls[0].isLocalFile() and urls[0].toLocalFile().lower().endswith(".pdf"):
+        if len(urls) == 1 and urls[0].isLocalFile() and urls[0].toLocalFile().lower().endswith((".pdf", ".docx")):
             return Path(urls[0].toLocalFile())
         return None
+
+    def _suggest_new_deck(self, name: str) -> None:
+        """En fil er som regel et nytt tema: velg «Ny kortstokk …» med et forslag til navn."""
+        self.deck_box.setCurrentIndex(self.deck_box.findData(NEW_DECK))
+        if not self.new_name_edit.text().strip():
+            self.new_name_edit.setText(name)
 
     def next_step(self) -> None:
         if not self.next_button.isEnabled():
             return
         if self._method() == RULES:
-            self.source = Import(kind="paste", method="rules")
-            self.show_review(self.parsed.drafts)
+            if self.file_path is not None:
+                self.source = Import(kind="file", method="rules", origin=str(self.file_path), title=self.file_title)
+                self._suggest_new_deck(self.file_title)
+            else:
+                self.source = Import(kind="paste", method="rules")
+            self.show_review(self.rule_drafts)
         else:
             self.start_generation()
 
@@ -401,18 +451,17 @@ class ImportDialog(QDialog):
             dialogs.warn(self, "Ingen kortforslag", "Claude laget ingen kort." + (f"\n\n{details}" if details else ""))
             return
         self.source = Import(
-            kind="file" if self.pdf_path else "paste",
+            kind="file" if self.file_path else "paste",
             method=MODEL,
-            origin=str(self.pdf_path) if self.pdf_path else "",
-            title=self.pdf_title,
+            origin=str(self.file_path) if self.file_path else "",
+            title=self.file_title,
             input_tokens=generation.input_tokens,
             output_tokens=generation.output_tokens,
         )
-        # En PDF er som regel et nytt tema: foreslå en ny kortstokk med navnet Claude foreslo.
-        if self.pdf_path is not None:
-            self.deck_box.setCurrentIndex(self.deck_box.findData(NEW_DECK))
-        if self.deck_box.currentData() is NEW_DECK and not self.new_name_edit.text().strip():
-            self.new_name_edit.setText(generation.deck_name or self.pdf_title)
+        if self.file_path is not None:  # foreslå en ny kortstokk med navnet Claude foreslo
+            self._suggest_new_deck(generation.deck_name or self.file_title)
+        elif self.deck_box.currentData() is NEW_DECK and not self.new_name_edit.text().strip():
+            self.new_name_edit.setText(generation.deck_name)
         tokens = f"{generation.input_tokens + generation.output_tokens:,}".replace(",", " ")  # 12 345
         used = f"Claude brukte {tokens} tokens ({pipeline.format_cost(generation.cost_usd)})."
         self.cost_label.setText(" ".join([used, *generation.warnings]))

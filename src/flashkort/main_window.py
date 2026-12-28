@@ -51,7 +51,7 @@ class MainWindow(QMainWindow):
         self.add_card_button = QPushButton("Legg til kort")
         self.add_card_button.clicked.connect(self.add_cards)
         read_in_button = QPushButton("Les inn …")
-        read_in_button.setToolTip("Lag mange kort på én gang fra tekst du limer inn")
+        read_in_button.setToolTip("Lag mange kort på én gang fra tekst, PDF eller Word")
         read_in_button.clicked.connect(self.read_in)
         self.edit_button = QPushButton("Rediger")
         self.edit_button.setToolTip("Endre navn, endre eller slette kort, eller slette kortstokken")

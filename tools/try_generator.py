@@ -2,6 +2,7 @@
 noen øre for en vanlig PDF), så skriptet viser anslaget og spør før det sender noe.
 
     uv run python tools/try_generator.py notater.pdf
+    uv run python tools/try_generator.py notater.docx
     uv run python tools/try_generator.py notater.txt --antall få --språk engelsk
     uv run python tools/try_generator.py notater.pdf --ja          # ikke spør
 
@@ -17,6 +18,7 @@ from flashkort.importing import pipeline
 from flashkort.importing.generator import MODEL, Amount, ClaudeGenerator, GeneratorError, Options
 from flashkort.importing.model import Document
 from flashkort.importing.pdf import PdfError
+from flashkort.importing.word import WordError, read_word
 
 
 def spaced(n: int) -> str:
@@ -28,20 +30,22 @@ AMOUNTS = {amount.value.lower(): amount for amount in Amount}  # få, middels, m
 
 def main() -> int:
     args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    args.add_argument("fil", type=Path, help="en PDF eller en tekstfil")
+    args.add_argument("fil", type=Path, help="en PDF, et Word-dokument eller en tekstfil")
     args.add_argument("--antall", choices=AMOUNTS, default="middels")
     args.add_argument("--språk", default="", help="f.eks. engelsk (standard: samme som kilden)")
     args.add_argument("--fokus", default="")
     args.add_argument("--ja", action="store_true", help="send uten å spørre")
     a = args.parse_args()
 
-    if a.fil.suffix.lower() == ".pdf":
-        document = Document(kind="file", path=a.fil)
-    else:
-        document = Document(kind="paste", text=a.fil.read_text(encoding="utf-8"))
     try:
+        if a.fil.suffix.lower() == ".pdf":
+            document = Document(kind="file", path=a.fil)
+        elif a.fil.suffix.lower() == ".docx":
+            document = Document(kind="file", sections=read_word(a.fil).sections)
+        else:
+            document = Document(kind="paste", text=a.fil.read_text(encoding="utf-8"))
         parts = pipeline.parts_of(document)
-    except PdfError as error:
+    except (PdfError, WordError) as error:
         print(error, file=sys.stderr)
         return 1
     if not parts:
