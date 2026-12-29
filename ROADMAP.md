@@ -167,7 +167,7 @@ Veiviseren og gjennomgangstabellen trengs for alle kilder, også PDF. Derfor byg
 2. **Claude:** det er greit at tekst og PDF-er sendes til Claude. Det skjer bare når brukeren trykker på knappen for det. Alt annet virker uten nett, og kortene lagres fortsatt bare lokalt.
 3. **Modell:** Claude Haiku 5.5 inntil videre, for å holde kostnaden nede. Kvaliteten på kortene kan forbedres når prosjektet er ferdig.
 4. **Gjennomgang før lagring:** alltid i appen. Kommandolinjen kan lagre strukturerte formater direkte med `--uten-gjennomgang`. (Anbefalingen, ikke motsagt.)
-5. **docxreader: gjenbruk etter små endringer der (alternativ B).** En egen agent vurderte dette 2026-12-27, og brukeren hadde sagt ja til endringer i docxreader. Endringene ble gjort 2026-12-28 (docxreader 0.2.0, commit `f92ac26`, ikke pushet):
+5. **docxreader: gjenbruk etter små endringer der (alternativ B).** En egen agent vurderte dette 2026-12-27, og brukeren hadde sagt ja til endringer i docxreader. Endringene ble gjort 2026-12-28 (docxreader 0.2.0, commit `f92ac26`, pushet til GitHub 2026-12-29):
    - LangChain importeres først når den trengs, i `__init__.py`.
    - Menyen i `readers/__init__.py` importerer hver leser først når den brukes. Mangler pakken, kommer en tydelig feilmelding.
    - `MIME_TYPES` flyttes ut av `media.py`, og `extract_msg` importeres først når den trengs.

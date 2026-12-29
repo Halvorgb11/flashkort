@@ -4,7 +4,12 @@ Privat flashkort-app med Qt-grensesnitt. Kjører lokalt, og alle data lagres på
 
 ## Kom i gang
 
+flashkort bruker [docxreader](https://github.com/Halvorgb11/docxreader) til Word, PowerPoint og Excel, som en lokal avhengighet i mappen ved siden av (`../docxreader`). Klon begge i samme mappe:
+
 ```sh
+git clone https://github.com/Halvorgb11/docxreader.git
+git clone https://github.com/Halvorgb11/flashkort.git
+cd flashkort
 uv run flashkort
 ```
 

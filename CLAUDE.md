@@ -187,7 +187,7 @@ Slik virker det:
 - `uv run python tools/try_generator.py fil.pdf [--antall få|middels|mange] [--språk engelsk] [--ja]`: prøv Claude mot det ekte API-et. Det koster litt, så kjør det bare når brukeren ber om det.
 - `uv run python tools/screenshots.py [--retina]`: skjermbilder til `build/skjermbilder/`. Med `QT_QPA_PLATFORM=cocoa` foran tegnes de på den ekte skjermen, med macOS sin tekstmotor.
 - `uv sync`: installer avhengigheter. `uv add <pakke>`: legg til en avhengighet.
-- Git: lokalt repo (opprettet 2026-12-14), branch `main`, ingen remote. Commit-e-posten i repoet er GitHubs noreply-adresse (`git config user.email`), som i `docxreader`. Ikke bruk den private e-posten. Én commit per ferdige funksjon, med melding på norsk.
+- Git: repo opprettet 2026-12-14, branch `main`. Remote `origin` er det **private** GitHub-repoet `Halvorgb11/flashkort` (fra 2026-12-29). Push bare når brukeren ber om det, og sjekk først at ingen hemmeligheter eller personlige data er med. Commit-e-posten i repoet er GitHubs noreply-adresse (`git config user.email`), som i `docxreader`. Ikke bruk den private e-posten. `docxreader` er et **offentlig** repo: commit-meldinger der er på engelsk, og push bare når brukeren ber om det. Én commit per ferdige funksjon, med melding på norsk.
 
 ## Kjente fallgruver
 - Qt-snarveier (Mellomrom, piltaster, R, B, Esc i `StudyView`) virker bare i det aktive vinduet. I tester må vinduet aktiveres med `activateWindow()` + `QTest.qWaitForWindowActive()`. Ellers ser det ut som om snarveiene ikke virker.
@@ -249,6 +249,5 @@ Slik virker det:
 
 ## Åpne spørsmål
 - Utseende videre? Mulige neste steg: animasjon når kortet snus, lyd (krever `pyside6-addons` eller `afplay`), flere gjenstander på pulten, eller et eget appikon.
-- GitHub? I så fall som **privat** repo.
 - **Innlesing (2026-12-28):** følg `ROADMAP.md`. Fase 0–4 er ferdige. Claude-delen er testet uten nett, men ikke prøvd mot det ekte API-et. Nøkkelen ligger i nøkkelringen (2026-12-28). Spør før et ekte kall, selv om det koster lite. Neste er fase 5: innboks, kommandolinje og Snarveier.
 - Andre funksjoner? Kandidater: statistikk per kortstokk eller over tid (graf), flytte kort mellom stokker, slette kort midt i øvingen og repetisjonsalgoritme (SM-2/FSRS) basert på `reviews`. (Import fra CSV er med i roadmapen.)
