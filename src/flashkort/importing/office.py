@@ -80,7 +80,7 @@ def table_drafts(tables: tuple[list[list[str]], ...]) -> list[CardDraft]:
             continue  # én kolonne: ikke forside og bakside
         for index, row in enumerate(rows):
             cells = [cell.strip() for cell in row] + ["", ""]  # så row[1] alltid finnes
-            if not any(cells) or len(set(c for c in cells[: len(row)])) == 1:
+            if not any(cells) or len(set(cells[: len(row)])) == 1:
                 continue  # tom rad, eller sammenslått mellomtittel
             drafts.append(CardDraft(cells[0], cells[1], likely_header=index == 0))
     return drafts
