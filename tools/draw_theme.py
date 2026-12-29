@@ -170,8 +170,8 @@ def parchment(corner: int, middle: int, paper: str = art.PAPER, ribbon: str | No
     def in_corner(x: int, y: int) -> bool:
         return (x < corner or x >= size - corner) and (y < corner or y >= size - corner)
 
-    for y in range(0, y1 + 1):
-        for x in range(0, x1 + 1):
+    for y in range(y1 + 1):
+        for x in range(x1 + 1):
             if x in (0, x1) and y in (0, y1):
                 continue  # avrundede hjørner
             near_edge = min(x, y, x1 - x, y1 - y)
@@ -188,7 +188,7 @@ def parchment(corner: int, middle: int, paper: str = art.PAPER, ribbon: str | No
         if in_corner(x, y) and 1 < min(x, y, x1 - x, y1 - y) <= 3:
             put(img, x, y, QColor(art.PAPER_AGED).darker(115))
     if ribbon:  # bokmerke på valgt rad
-        for y in range(0, y1 + 1):
+        for y in range(y1 + 1):
             put(img, 3, y, ribbon)
             put(img, 4, y, ribbon)
         put(img, 3, y1 + 1, ribbon)

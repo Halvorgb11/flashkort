@@ -1,8 +1,10 @@
 [project]
 name = "flashkort"
 version = "0.1.0"
-description = "Privat flashkort-app med Qt-grensesnitt"
+description = "Flashkort-app i pikselstil (Qt) som lager kort av PDF-er, Office-filer og nettsider med Claude"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.25.0",
@@ -22,7 +24,11 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "ruff>=0.17.8",
 ]
+
+[tool.ruff]
+line-length = 120
 
 [tool.uv.sources]
 docxreader = { path = "../docxreader", editable = true }

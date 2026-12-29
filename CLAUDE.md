@@ -82,7 +82,10 @@ Slik virker det:
 
 ## Mappestruktur
 - `CLAUDE.md`: denne filen, prosjektkontekst for Claude.
-- `README.md`: kort brukerveiledning.
+- `README.md`: presentasjon (skjermbilder, funksjoner, hvordan appen er bygget) og brukerveiledning.
+- `LICENSE`: MIT. Fontene har egne OFL-lisenser i `theme/fonts/`.
+- `.github/workflows/ci.yml`: CI (ruff og pytest).
+- `docs/skjermbilder/`: skjermbildene i README, laget med `tools/screenshots.py --retina` (kopiert fra `build/skjermbilder/retina/`). Lag dem på nytt når utseendet endres.
 - `ROADMAP.md`: plan for å lese inn informasjon (tekst, filer, nettsider) og lage kort, i seks faser. Følg den når vi bygger denne funksjonen, og oppdater den når en fase er ferdig eller planen endres.
 - `pyproject.toml` / `uv.lock` / `.python-version`: Python-prosjektet. Kommandoen `flashkort` peker på `flashkort.app:main`.
 - `src/flashkort/`
@@ -183,11 +186,12 @@ Slik virker det:
 ## Kommandoer
 - `uv run flashkort`: start appen.
 - `uv run pytest`: kjør tester.
+- `uv run ruff check .`: lint (oppsett i `[tool.ruff]` i `pyproject.toml`, linjelengde 120). CI kjører både ruff og pytest.
 - `uv run python tools/draw_theme.py`: tegn grafikken til temaet på nytt (etter endringer i tegningene eller i `theme/art.py`).
 - `uv run python tools/try_generator.py fil.pdf [--antall få|middels|mange] [--språk engelsk] [--ja]`: prøv Claude mot det ekte API-et. Det koster litt, så kjør det bare når brukeren ber om det.
 - `uv run python tools/screenshots.py [--retina]`: skjermbilder til `build/skjermbilder/`. Med `QT_QPA_PLATFORM=cocoa` foran tegnes de på den ekte skjermen, med macOS sin tekstmotor.
 - `uv sync`: installer avhengigheter. `uv add <pakke>`: legg til en avhengighet.
-- Git: repo opprettet 2026-12-14, branch `main`. Remote `origin` er det **private** GitHub-repoet `Halvorgb11/flashkort` (fra 2026-12-29). Push bare når brukeren ber om det, og sjekk først at ingen hemmeligheter eller personlige data er med. Commit-e-posten i repoet er GitHubs noreply-adresse (`git config user.email`), som i `docxreader`. Ikke bruk den private e-posten. `docxreader` er et **offentlig** repo: commit-meldinger der er på engelsk, og push bare når brukeren ber om det. Én commit per ferdige funksjon, med melding på norsk.
+- Git: repo opprettet 2026-12-14, branch `main`. Remote `origin` er det **offentlige** GitHub-repoet `Halvorgb11/flashkort` (opprettet privat 2026-12-29, offentlig fra samme dag). GitHub Actions (`.github/workflows/ci.yml`) kjører ruff og pytest på Python 3.12 og 3.13 på Linux, med docxreader hentet til `../docxreader`. Push bare når brukeren ber om det, og sjekk først at ingen hemmeligheter eller personlige data er med. Commit-e-posten i repoet er GitHubs noreply-adresse (`git config user.email`), som i `docxreader`. Ikke bruk den private e-posten. `docxreader` er et **offentlig** repo: commit-meldinger der er på engelsk, og push bare når brukeren ber om det. Én commit per ferdige funksjon, med melding på norsk.
 
 ## Kjente fallgruver
 - Qt-snarveier (Mellomrom, piltaster, R, B, Esc i `StudyView`) virker bare i det aktive vinduet. I tester må vinduet aktiveres med `activateWindow()` + `QTest.qWaitForWindowActive()`. Ellers ser det ut som om snarveiene ikke virker.

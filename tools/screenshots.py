@@ -63,7 +63,7 @@ def demo_storage() -> Storage:
     for i in range(8):
         s.add_card(stars.id, f"stjernebilde {i}", f"constelación {i}")
     now = datetime.now()
-    for days_ago in [*range(0, 5), *range(9, 21)]:
+    for days_ago in [*range(5), *range(9, 21)]:
         for c in element_cards[:12]:
             s.record_answer(c.id, knew=True, first_in_round=True, when=now - timedelta(days=days_ago, hours=1))
     for c in cards[3:6] + spansk_cards[:5]:

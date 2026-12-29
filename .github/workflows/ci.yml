@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    env:
+      QT_QPA_PLATFORM: offscreen  # Qt uten skjerm
+    defaults:
+      run:
+        working-directory: flashkort
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: flashkort
+      # flashkort bruker docxreader som lokal avhengighet i ../docxreader
+      - name: Hent docxreader
+        uses: actions/checkout@v7
+        with:
+          repository: Halvorgb11/docxreader
+          path: docxreader
+      - name: Systembiblioteker for Qt
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+          working-directory: flashkort
+          enable-cache: true
+      - name: Installer avhengigheter
+        run: uv sync --locked
+      - name: Lint (ruff)
+        run: uv run ruff check .
+      - name: Tester (pytest)
+        run: uv run pytest

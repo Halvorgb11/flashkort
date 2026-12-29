@@ -69,7 +69,7 @@ def test_empty_session_is_done_and_has_no_current_card():
     assert session.done
     assert not session.current_was_missed
     with pytest.raises(IndexError):
-        session.current
+        session.current  # noqa: B018 – å lese egenskapen skal kaste
     with pytest.raises(IndexError):
         session.answer(knew=True)
 

@@ -120,7 +120,7 @@ def answer_dialogs(monkeypatch):
 
     class Answers:
         reply = True  # True = trykk ja-knappen («Slett», «Lagre» …)
-        asked: list[str] = []
+        asked: list[str]  # settes for hver test under
 
     answers = Answers()
     answers.asked = []
